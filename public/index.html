@@ -111,6 +111,27 @@
     .btn:active { transform: translateY(1px); }
     .btn:disabled { opacity: .55; cursor: not-allowed; }
     .btn.secondary { background: var(--turquoise); color: #fff; text-decoration: none; display: block; text-align: center; }
+    .demo-toggle {
+      display: flex; align-items: center; gap: 12px; margin: 0; padding: 12px 14px; cursor: pointer;
+      border: 1px solid var(--line); border-radius: 10px; background: #fffbea; font-weight: 400;
+    }
+    .demo-toggle[hidden] { display: none; }
+    .demo-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+    .switch {
+      flex: none; width: 40px; height: 22px; border-radius: 99px; background: #c9d3da; position: relative; transition: background .15s;
+    }
+    .switch::after {
+      content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s;
+    }
+    .demo-toggle input:checked + .switch { background: var(--yellow); }
+    .demo-toggle input:checked + .switch::after { transform: translateX(18px); }
+    .demo-toggle input:focus-visible + .switch { box-shadow: 0 0 0 3px rgba(245, 194, 0, .35); }
+    .key-row.disabled { opacity: .45; }
+    .demo-note {
+      display: none; margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: .85rem;
+      background: #fffbea; border: 1px solid #f5e08a; color: #6b5500;
+    }
+    .demo-note.show { display: block; }
     .privacy { margin-top: 12px; font-size: .78rem; color: var(--muted); text-align: center; }
     .alert {
       display: none;
@@ -197,6 +218,12 @@
       <p class="sub">Sube el vídeo del inmueble y una nota con sus datos. La IA selecciona los mejores planos, añade rótulos y monta el reel.</p>
 
       <form id="form" novalidate>
+        <label class="demo-toggle" id="demoToggle" hidden>
+          <input type="checkbox" id="demoMode" />
+          <span class="switch" aria-hidden="true"></span>
+          <span><b>Modo demo</b> <span class="hint">— prueba sin API key: sin IA, clips repartidos uniformemente y datos leídos de la nota</span></span>
+        </label>
+
         <label for="apiKey">OpenAI API Key <span class="hint">(se usa solo para esta petición)</span></label>
         <div class="key-row">
           <input id="apiKey" name="apiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" required />
@@ -240,6 +267,7 @@
       <div class="result" id="result">
         <video id="player" controls playsinline></video>
         <a class="btn secondary" id="download" href="#">Descargar MP4</a>
+        <div class="demo-note" id="demoNote">Generado en <b>modo demo</b>: sin análisis de IA. Los clips están repartidos uniformemente y los datos se han leído de la nota con reglas simples. Usa tu API key para la selección inteligente de planos.</div>
 
         <div class="data">
           <h3>Datos normalizados</h3>
@@ -263,6 +291,21 @@
     const ALLOWED = ['mp4', 'mov', 'webm'];
     let selectedFile = null;
     let pollTimer = null;
+
+    fetch('/api/config')
+      .then((r) => r.json())
+      .then((cfg) => { if (cfg.demoEnabled) $('demoToggle').hidden = false; })
+      .catch(() => {});
+
+    $('demoMode').addEventListener('change', () => {
+      const demo = $('demoMode').checked;
+      $('apiKey').disabled = demo;
+      $('toggleKey').disabled = demo;
+      document.querySelector('.key-row').classList.toggle('disabled', demo);
+      document.querySelector('[data-phase="ai"]').textContent = demo ? 'Plan de edición demo (sin IA)' : 'Análisis con IA (gpt-5.4)';
+      document.querySelector('[data-phase="frames"]').textContent = demo ? 'Análisis del vídeo' : 'Extracción de fotogramas';
+      $('submit').textContent = demo ? 'Generar reel (demo)' : 'Generar reel';
+    });
 
     const ERROR_HINTS = {
       INVALID_API_KEY: 'Revisa que la key esté completa y activa en platform.openai.com.',
@@ -336,40 +379,44 @@
     }
     function setBusy(busy) {
       $('submit').disabled = busy;
-      $('submit').textContent = busy ? 'Procesando…' : 'Generar reel';
+      $('submit').textContent = busy ? 'Procesando…' : $('demoMode').checked ? 'Generar reel (demo)' : 'Generar reel';
     }
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       hideError();
-      let apiKey = $('apiKey').value.replace(/[​-‍⁠﻿ ]/g, '').trim();
+      const demo = $('demoMode').checked;
+      let apiKey = $('apiKey').value.replace(/[\u200B-\u200D\u2060\uFEFF\u00A0]/g, '').trim();
       for (let i = 0; i < 3; i++) apiKey = apiKey.replace(/^["'`]+|["'`]+$/g, '').replace(/^bearer\s+/i, '').trim();
       const propertyInfo = $('propertyInfo').value.trim();
-      if (!apiKey.startsWith('sk-')) return showError({ code: 'INVALID_API_KEY', message: 'Introduce una API key de OpenAI válida (empieza por "sk-").' });
+      if (!demo && !apiKey.startsWith('sk-')) return showError({ code: 'INVALID_API_KEY', message: 'Introduce una API key de OpenAI válida (empieza por "sk-") o activa el modo demo.' });
       if (!selectedFile) return showError({ code: 'NO_VIDEO', message: 'Selecciona un vídeo del inmueble.' });
       if (propertyInfo.length < 10) return showError({ code: 'INVALID_PROPERTY_INFO', message: 'Describe el inmueble con al menos 10 caracteres.' });
 
-      // Validación previa de la key (sin coste de tokens) para no esperar a subir un vídeo pesado y fallar después.
       setBusy(true);
-      $('submit').textContent = 'Validando API key…';
-      try {
-        const check = await fetch('/api/check-key', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ apiKey }),
-        });
-        if (!check.ok) {
-          const body = await check.json().catch(() => null);
+      if (!demo) {
+        // Validación previa de la key (sin coste de tokens) para no esperar a subir un vídeo pesado y fallar después.
+        $('submit').textContent = 'Validando API key…';
+        try {
+          const check = await fetch('/api/check-key', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ apiKey }),
+          });
+          if (!check.ok) {
+            const body = await check.json().catch(() => null);
+            setBusy(false);
+            return showError(body?.error || { message: `No se pudo validar la API key (${check.status}).` });
+          }
+        } catch {
           setBusy(false);
-          return showError(body?.error || { message: `No se pudo validar la API key (${check.status}).` });
+          return showError({ message: 'No se pudo conectar con el servidor.' });
         }
-      } catch {
-        setBusy(false);
-        return showError({ message: 'No se pudo conectar con el servidor.' });
       }
 
       const data = new FormData();
-      data.append('apiKey', apiKey);
+      if (demo) data.append('demo', 'true');
+      else data.append('apiKey', apiKey);
       data.append('propertyInfo', propertyInfo);
       data.append('video', selectedFile);
 
@@ -456,7 +503,10 @@
         return div;
       }));
 
-      $('highlights').replaceChildren(...(s.visual_highlights.length ? s.visual_highlights : ['—']).map((h) => {
+      const isDemo = s.usage?.strategy === 'demo';
+      $('demoNote').classList.toggle('show', isDemo);
+      const highlights = s.visual_highlights.length ? s.visual_highlights : [isDemo ? 'No disponible en modo demo' : '—'];
+      $('highlights').replaceChildren(...highlights.map((h) => {
         const span = document.createElement('span');
         span.className = 'chip';
         span.textContent = h;
@@ -478,6 +528,10 @@
       $('clips').replaceChildren(...items, end);
 
       const u = s.usage;
+      if (isDemo) {
+        $('usage').textContent = `Duración: ${s.duration.toFixed(1)} s${s.has_music ? ' · con música' : ' · sin música'} — modo demo: 0 tokens, sin coste.`;
+        return;
+      }
       $('usage').textContent =
         `Duración: ${s.duration.toFixed(1)} s${s.has_music ? ' · con música' : ' · sin música'} — ` +
         `Tokens: ${fmt.format(u.input_tokens)} entrada · ${fmt.format(u.output_tokens)} salida` +

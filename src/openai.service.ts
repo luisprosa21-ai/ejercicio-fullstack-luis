@@ -365,6 +365,10 @@ function normalizePlan(raw: unknown): ReelPlan {
 /** Red de seguridad: si el modelo cuela un "sin dato"/null, se reconstruye la línea solo con datos reales. */
 function safeDetailsLine(line: string, p: PropertyData): string {
   if (line && !/sin dato|n\/d|null|undefined|desconocid/i.test(line)) return line;
+  return buildDetailsLine(p);
+}
+
+export function buildDetailsLine(p: PropertyData): string {
   const fmt = new Intl.NumberFormat('es-ES');
   const parts = [
     p.price !== null ? `${fmt.format(p.price)} €${p.operation?.toLowerCase().includes('alquiler') ? '/mes' : ''}` : null,

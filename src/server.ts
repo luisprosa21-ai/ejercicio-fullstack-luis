@@ -13,14 +13,18 @@ import {
   sanitizeApiKey,
   AppError,
   type PropertyData,
+  type ReelPlan,
   type TokenUsage,
 } from './openai.service';
+import { buildDemoPlan } from './demo.service';
 
 const PORT = Number(process.env.PORT) || 3000;
 // /tmp en Linux/Render; en Windows (desarrollo local) no existe, así que se usa el temporal del sistema.
 const TMP_ROOT = process.platform === 'win32' ? os.tmpdir() : '/tmp';
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const JOB_TTL_MS = 30 * 60 * 1000;
+// Activo por defecto; DEMO_MODE=false lo desactiva si en producción solo se quiere el flujo con IA.
+const DEMO_ENABLED = process.env.DEMO_MODE !== 'false';
 const ALLOWED_EXT = new Set(['.mp4', '.mov', '.webm']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -83,19 +87,28 @@ function updateJob(jobId: string, patch: Partial<Job>): void {
   if (job) Object.assign(job, patch);
 }
 
-async function runPipeline(jobId: string, apiKey: string, propertyInfo: string, videoPath: string): Promise<void> {
+/** apiKey === null significa modo demo: plan sin IA y sin extracción de fotogramas. */
+async function runPipeline(jobId: string, apiKey: string | null, propertyInfo: string, videoPath: string): Promise<void> {
   const job = jobs.get(jobId);
   if (!job) return;
   try {
     updateJob(jobId, { status: 'processing', progress: 8, step: 'Analizando vídeo' });
     const info = await probeVideo(videoPath);
 
-    updateJob(jobId, { progress: 12, step: 'Extrayendo fotogramas' });
-    const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
+    let plan: ReelPlan;
+    let usage: TokenUsage;
+    if (apiKey) {
+      updateJob(jobId, { progress: 12, step: 'Extrayendo fotogramas' });
+      const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
 
-    updateJob(jobId, { progress: 30, step: 'Analizando con IA (gpt-5.4)' });
-    const { plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration);
-    await fs.rm(path.join(job.dir, 'frames'), { recursive: true, force: true });
+      updateJob(jobId, { progress: 30, step: 'Analizando con IA (gpt-5.4)' });
+      ({ plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration));
+      await fs.rm(path.join(job.dir, 'frames'), { recursive: true, force: true });
+    } else {
+      updateJob(jobId, { progress: 30, step: 'Generando plan demo (sin IA)' });
+      plan = buildDemoPlan(propertyInfo, info.duration);
+      usage = { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, total_tokens: 0, strategy: 'demo' };
+    }
 
     updateJob(jobId, { progress: 50, step: 'Renderizando clips' });
     const result = await renderReel(videoPath, plan, job.dir, info, (done, total) => {
@@ -142,6 +155,10 @@ app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/config', (_req, res) => {
+  res.json({ demoEnabled: DEMO_ENABLED });
+});
+
 app.post('/api/check-key', express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
   const apiKey = sanitizeApiKey(req.body?.apiKey);
   if (!apiKey) {
@@ -174,11 +191,12 @@ app.post(
       res.status(status).json({ error: { code, message } });
     };
 
-    const apiKey = sanitizeApiKey(req.body?.apiKey);
+    const demo = DEMO_ENABLED && String(req.body?.demo ?? '') === 'true';
+    const apiKey = demo ? null : sanitizeApiKey(req.body?.apiKey);
     const propertyInfo = String(req.body?.propertyInfo ?? '').trim();
 
     if (!req.file) return fail(400, 'NO_VIDEO', 'Adjunta un vídeo del inmueble.');
-    if (!apiKey)
+    if (!demo && !apiKey)
       return fail(400, 'INVALID_API_KEY', 'La API key de OpenAI no tiene un formato válido (debe empezar por "sk-").');
     if (propertyInfo.length < 10)
       return fail(400, 'INVALID_PROPERTY_INFO', 'Describe el inmueble con al menos 10 caracteres.');

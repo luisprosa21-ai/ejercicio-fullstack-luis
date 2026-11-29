@@ -16,6 +16,7 @@ Node.js 20 + Express + TypeScript (`tsx`), FFmpeg y OpenAI `gpt-5.4` en modo **B
 src/server.ts          API, cola de jobs en memoria y limpieza de /tmp (30 min)
 src/openai.service.ts  Llamada única a gpt-5.4 con JSON Schema estricto
 src/video.service.ts   ffprobe, extracción de fotogramas, render, concat y música
+src/demo.service.ts    Plan de edición sin IA para el modo demo
 public/index.html      Interfaz (HTML + CSS + JS sin dependencias)
 assets/                music.mp3 y font.ttf (no versionados aquí: añádelos)
 ```
@@ -29,6 +30,10 @@ npm install
 npm run dev          # http://localhost:3000
 npm run typecheck    # tsc --noEmit
 ```
+
+## Modo demo
+
+Activa el interruptor **Modo demo** en la interfaz para probar la app sin API key de OpenAI: no se llama a la IA ni se extraen fotogramas; los datos se leen de la nota con expresiones regulares (precio, m², habitaciones, baños, tipo, operación, ubicación) y se montan 6 clips repartidos uniformemente con rótulos genéricos. Sirve para validar FFmpeg, la música, la fuente y la UI sin coste. Para desactivarlo en producción: variable de entorno `DEMO_MODE=false`.
 
 ## Despliegue en Render
 
@@ -52,8 +57,9 @@ npm run typecheck    # tsc --noEmit
 
 | Método | Ruta | Respuesta |
 | --- | --- | --- |
+| GET | `/api/config` | `{ demoEnabled }` |
 | POST | `/api/check-key` (JSON: `apiKey`) | `{ ok: true }` o `{ error }` |
-| POST | `/api/process` (multipart: `apiKey`, `propertyInfo`, `video`) | `202 { jobId }` |
+| POST | `/api/process` (multipart: `apiKey` o `demo=true`, `propertyInfo`, `video`) | `202 { jobId }` |
 | GET | `/api/status/:jobId` | `{ status, progress, step, videoUrl, summary, error }` |
 | GET | `/api/video/:jobId[?download]` | `video/mp4` |
 
