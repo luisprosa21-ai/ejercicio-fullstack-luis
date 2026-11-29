@@ -268,7 +268,11 @@
       INVALID_API_KEY: 'Revisa que la key esté completa y activa en platform.openai.com.',
       NO_CREDIT: 'Añade saldo en platform.openai.com → Billing.',
       RATE_LIMIT: 'Espera unos segundos y vuelve a intentarlo.',
-      MODEL_ACCESS: 'Tu organización de OpenAI debe tener acceso a gpt-5.4.',
+      MODEL_ACCESS: 'Tu organización de OpenAI debe tener acceso a gpt-5.4 (Settings → Limits / Projects).',
+      AI_TIMEOUT: 'Comprueba la conexión y vuelve a intentarlo.',
+      AI_UNAVAILABLE: 'Consulta status.openai.com y reintenta en unos minutos.',
+      AI_INVALID: 'Es un fallo puntual del modelo: vuelve a generar el reel.',
+      AI_EMPTY: 'Es un fallo puntual del modelo: vuelve a generar el reel.',
       UNSUPPORTED_FORMAT: 'Convierte el vídeo a MP4 (H.264) y vuelve a subirlo.',
       FILE_TOO_LARGE: 'Recorta o comprime el vídeo por debajo de 250 MB.',
     };
@@ -335,14 +339,34 @@
       $('submit').textContent = busy ? 'Procesando…' : 'Generar reel';
     }
 
-    form.addEventListener('submit', (e) => {
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
       hideError();
-      const apiKey = $('apiKey').value.trim();
+      let apiKey = $('apiKey').value.replace(/[​-‍⁠﻿ ]/g, '').trim();
+      for (let i = 0; i < 3; i++) apiKey = apiKey.replace(/^["'`]+|["'`]+$/g, '').replace(/^bearer\s+/i, '').trim();
       const propertyInfo = $('propertyInfo').value.trim();
       if (!apiKey.startsWith('sk-')) return showError({ code: 'INVALID_API_KEY', message: 'Introduce una API key de OpenAI válida (empieza por "sk-").' });
       if (!selectedFile) return showError({ code: 'NO_VIDEO', message: 'Selecciona un vídeo del inmueble.' });
       if (propertyInfo.length < 10) return showError({ code: 'INVALID_PROPERTY_INFO', message: 'Describe el inmueble con al menos 10 caracteres.' });
+
+      // Validación previa de la key (sin coste de tokens) para no esperar a subir un vídeo pesado y fallar después.
+      setBusy(true);
+      $('submit').textContent = 'Validando API key…';
+      try {
+        const check = await fetch('/api/check-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ apiKey }),
+        });
+        if (!check.ok) {
+          const body = await check.json().catch(() => null);
+          setBusy(false);
+          return showError(body?.error || { message: `No se pudo validar la API key (${check.status}).` });
+        }
+      } catch {
+        setBusy(false);
+        return showError({ message: 'No se pudo conectar con el servidor.' });
+      }
 
       const data = new FormData();
       data.append('apiKey', apiKey);
@@ -458,7 +482,8 @@
         `Duración: ${s.duration.toFixed(1)} s${s.has_music ? ' · con música' : ' · sin música'} — ` +
         `Tokens: ${fmt.format(u.input_tokens)} entrada · ${fmt.format(u.output_tokens)} salida` +
         (u.reasoning_tokens ? ` (${fmt.format(u.reasoning_tokens)} razonamiento)` : '') +
-        ` · ${fmt.format(u.total_tokens)} total`;
+        ` · ${fmt.format(u.total_tokens)} total` +
+        (u.strategy ? ` · modo: ${u.strategy}` : '');
     }
   </script>
 </body>

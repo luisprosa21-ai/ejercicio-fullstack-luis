@@ -6,7 +6,14 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { probeVideo, extractFrames, renderReel } from './video.service';
-import { analyzeProperty, AppError, type PropertyData, type TokenUsage } from './openai.service';
+import {
+  analyzeProperty,
+  checkApiKey,
+  sanitizeApiKey,
+  AppError,
+  type PropertyData,
+  type TokenUsage,
+} from './openai.service';
 
 const PORT = Number(process.env.PORT) || 3000;
 const TMP_ROOT = '/tmp';
@@ -133,6 +140,23 @@ app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.post('/api/check-key', express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
+  const apiKey = sanitizeApiKey(req.body?.apiKey);
+  if (!apiKey) {
+    res.status(400).json({
+      error: { code: 'INVALID_API_KEY', message: 'La API key de OpenAI no tiene un formato válido (debe empezar por "sk-").' },
+    });
+    return;
+  }
+  try {
+    await checkApiKey(apiKey);
+    res.json({ ok: true });
+  } catch (err) {
+    const e = err instanceof AppError ? err : new AppError('AI_ERROR', 'No se pudo validar la API key.');
+    res.status(e.code === 'INVALID_API_KEY' ? 401 : 400).json({ error: { code: e.code, message: e.message } });
+  }
+});
+
 app.post(
   '/api/process',
   (req, _res, next) => {
@@ -148,11 +172,11 @@ app.post(
       res.status(status).json({ error: { code, message } });
     };
 
-    const apiKey = String(req.body?.apiKey ?? '').trim();
+    const apiKey = sanitizeApiKey(req.body?.apiKey);
     const propertyInfo = String(req.body?.propertyInfo ?? '').trim();
 
     if (!req.file) return fail(400, 'NO_VIDEO', 'Adjunta un vídeo del inmueble.');
-    if (!/^sk-[A-Za-z0-9_\-]{20,}$/.test(apiKey))
+    if (!apiKey)
       return fail(400, 'INVALID_API_KEY', 'La API key de OpenAI no tiene un formato válido (debe empezar por "sk-").');
     if (propertyInfo.length < 10)
       return fail(400, 'INVALID_PROPERTY_INFO', 'Describe el inmueble con al menos 10 caracteres.');

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import type { ExtractedFrame, RenderPlan } from './video.service';
 
 const MODEL = 'gpt-5.4';
+const REASONING_EFFORT = 'low' as const;
 
 export interface PropertyData {
   type: string | null;
@@ -24,6 +25,7 @@ export interface TokenUsage {
   output_tokens: number;
   reasoning_tokens: number;
   total_tokens: number;
+  strategy: string;
 }
 
 export class AppError extends Error {
@@ -34,7 +36,9 @@ export class AppError extends Error {
 
 const nullable = (type: 'string' | 'number' | 'integer') => ({ type: [type, 'null'] });
 
-const REEL_SCHEMA = {
+// Solo palabras clave soportadas por el modo strict (sin minItems, pattern, format...): todo campo es required
+// y additionalProperties=false en cada objeto, o la API rechaza el esquema con 400.
+const REEL_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
   required: ['property', 'visual_highlights', 'hook_title', 'clips', 'end_card'],
@@ -79,7 +83,7 @@ const REEL_SCHEMA = {
       },
     },
   },
-} as const;
+};
 
 const SYSTEM_PROMPT = `Eres editor de vídeo y copywriter inmobiliario experto en Reels/TikTok en España.
 Recibes la nota libre de un inmueble y fotogramas de un vídeo en bruto, cada uno con su timestamp en segundos.
@@ -95,65 +99,267 @@ Recibes la nota libre de un inmueble y fotogramas de un vídeo en bruto, cada un
 6. "hook_title": titular breve y llamativo (máx. 7 palabras) para el primer clip.
 7. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.`;
 
+const JSON_FALLBACK_PROMPT = `${SYSTEM_PROMPT}
+
+Responde ÚNICAMENTE con un objeto JSON válido (sin markdown) que cumpla este JSON Schema:
+${JSON.stringify(REEL_SCHEMA)}`;
+
+/**
+ * Limpia lo que suele colarse al copiar la key (espacios, saltos de línea, comillas, "Bearer ",
+ * caracteres invisibles). Un carácter no ASCII en la cabecera Authorization hace que fetch lance
+ * un TypeError antes de llegar a OpenAI, así que se rechaza aquí con un mensaje claro.
+ */
+export function sanitizeApiKey(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let key = raw.replace(/[​-‍⁠﻿ ]/g, '').trim();
+  for (let i = 0; i < 3; i++) {
+    key = key.replace(/^["'`]+|["'`]+$/g, '').replace(/^bearer\s+/i, '').trim();
+  }
+  return /^sk-[A-Za-z0-9_-]{20,}$/.test(key) ? key : null;
+}
+
+function createClient(apiKey: string, timeout: number, maxRetries: number): OpenAI {
+  // BYOK: organization/project a null para que un OPENAI_ORG_ID/OPENAI_PROJECT_ID del entorno del
+  // servidor nunca se mezcle con la key del usuario (provocaría 401 "mismatched project").
+  return new OpenAI({ apiKey, organization: null, project: null, timeout, maxRetries });
+}
+
+/** Validación previa barata (no consume tokens): key válida y acceso al modelo, antes de subir el vídeo. */
+export async function checkApiKey(apiKey: string): Promise<void> {
+  try {
+    await createClient(apiKey, 15_000, 0).models.retrieve(MODEL);
+  } catch (err) {
+    throw toAppError(err);
+  }
+}
+
+interface RawResult {
+  text: string;
+  usage: Omit<TokenUsage, 'strategy'>;
+}
+
+interface Strategy {
+  name: string;
+  run: () => Promise<RawResult>;
+}
+
 export async function analyzeProperty(
   apiKey: string,
   propertyInfo: string,
   frames: ExtractedFrame[],
   videoDuration: number,
 ): Promise<{ plan: ReelPlan; usage: TokenUsage }> {
-  // BYOK: el cliente vive solo durante esta llamada; la key nunca se persiste ni se registra.
-  const client = new OpenAI({ apiKey, maxRetries: 1, timeout: 180_000 });
+  const client = createClient(apiKey, 180_000, 1);
+  const intro = `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\nNota del inmueble:\n"""\n${propertyInfo}\n"""\n\nFotogramas:`;
+  const images = await Promise.all(
+    frames.map(async (f, i) => ({
+      label: `Fotograma ${i + 1} · t=${f.timestamp.toFixed(2)} s`,
+      url: `data:image/jpeg;base64,${(await fs.readFile(f.path)).toString('base64')}`,
+    })),
+  );
 
-  const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [
-    {
-      type: 'text',
-      text: `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\nNota del inmueble:\n"""\n${propertyInfo}\n"""\n\nFotogramas:`,
-    },
+  // Escalera de compatibilidad: Responses API es la vía recomendada para modelos de razonamiento, pero
+  // hay cuentas/snapshots que rechazan reasoning o el formato json_schema en un endpoint concreto.
+  // Cada 400 de compatibilidad es gratuito, así que se degrada al siguiente modo en vez de fallar.
+  const strategies: Strategy[] = [
+    { name: 'responses+reasoning', run: () => callResponses(client, intro, images, true) },
+    { name: 'responses', run: () => callResponses(client, intro, images, false) },
+    { name: 'chat+json_schema', run: () => callChat(client, intro, images, 'json_schema') },
+    { name: 'chat+json_object', run: () => callChat(client, intro, images, 'json_object') },
   ];
-  for (const [i, frame] of frames.entries()) {
-    const b64 = (await fs.readFile(frame.path)).toString('base64');
-    content.push({ type: 'text', text: `Fotograma ${i + 1} · t=${frame.timestamp.toFixed(2)} s` });
-    content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}`, detail: 'low' } });
+
+  let lastError: unknown;
+  for (const [i, strategy] of strategies.entries()) {
+    try {
+      const { text, usage } = await strategy.run();
+      const plan = normalizePlan(parseJson(text));
+      if (i > 0) console.warn(`[openai] plan obtenido con la estrategia de respaldo "${strategy.name}"`);
+      return { plan, usage: { ...usage, strategy: strategy.name } };
+    } catch (err) {
+      lastError = err;
+      if (!isCompatibilityError(err)) break;
+      const e = err as InstanceType<typeof OpenAI.APIError>;
+      // Solo metadatos (status/param/code): nunca el mensaje, que podría contener datos sensibles.
+      console.warn(`[openai] "${strategy.name}" no compatible (status=${e.status} param=${e.param ?? '-'} code=${e.code ?? '-'})`);
+    }
+  }
+  throw lastError instanceof AppError ? lastError : toAppError(lastError);
+}
+
+async function callResponses(
+  client: OpenAI,
+  intro: string,
+  images: Array<{ label: string; url: string }>,
+  withReasoning: boolean,
+): Promise<RawResult> {
+  const content: OpenAI.Responses.ResponseInputContent[] = [{ type: 'input_text', text: intro }];
+  for (const img of images) {
+    content.push({ type: 'input_text', text: img.label });
+    content.push({ type: 'input_image', image_url: img.url, detail: 'low' });
   }
 
-  let response: OpenAI.Chat.Completions.ChatCompletion;
-  try {
-    response = await client.chat.completions.create({
-      model: MODEL,
-      reasoning_effort: 'low',
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content },
-      ],
-      response_format: {
-        type: 'json_schema',
-        json_schema: { name: 'reel_plan', strict: true, schema: REEL_SCHEMA as unknown as Record<string, unknown> },
-      },
-    });
-  } catch (err) {
-    throw toAppError(err);
+  const response = await client.responses.create({
+    model: MODEL,
+    instructions: SYSTEM_PROMPT,
+    input: [{ role: 'user', content }],
+    text: { format: { type: 'json_schema', name: 'reel_plan', strict: true, schema: REEL_SCHEMA } },
+    ...(withReasoning ? { reasoning: { effort: REASONING_EFFORT } } : {}),
+    store: false,
+  });
+
+  for (const item of response.output ?? []) {
+    if (item.type === 'message' && item.content.some((c) => c.type === 'refusal'))
+      throw new AppError('AI_REFUSAL', 'El modelo rechazó procesar este contenido.');
   }
+  if (!response.output_text) {
+    const reason = response.incomplete_details?.reason;
+    throw new AppError('AI_EMPTY', `La IA no devolvió ningún plan de edición${reason ? ` (${reason})` : ''}. Inténtalo de nuevo.`);
+  }
+
+  const u = response.usage;
+  return {
+    text: response.output_text,
+    usage: {
+      input_tokens: u?.input_tokens ?? 0,
+      output_tokens: u?.output_tokens ?? 0,
+      reasoning_tokens: u?.output_tokens_details?.reasoning_tokens ?? 0,
+      total_tokens: u?.total_tokens ?? 0,
+    },
+  };
+}
+
+async function callChat(
+  client: OpenAI,
+  intro: string,
+  images: Array<{ label: string; url: string }>,
+  mode: 'json_schema' | 'json_object',
+): Promise<RawResult> {
+  const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{ type: 'text', text: intro }];
+  for (const img of images) {
+    content.push({ type: 'text', text: img.label });
+    content.push({ type: 'image_url', image_url: { url: img.url, detail: 'low' } });
+  }
+
+  // Sin reasoning_effort a propósito: Chat Completions lo rechaza para gpt-5.4 en algunas cuentas.
+  const response = await client.chat.completions.create({
+    model: MODEL,
+    messages: [
+      { role: 'system', content: mode === 'json_schema' ? SYSTEM_PROMPT : JSON_FALLBACK_PROMPT },
+      { role: 'user', content },
+    ],
+    response_format:
+      mode === 'json_schema'
+        ? { type: 'json_schema', json_schema: { name: 'reel_plan', strict: true, schema: REEL_SCHEMA } }
+        : { type: 'json_object' },
+  });
 
   const message = response.choices[0]?.message;
   if (message?.refusal) throw new AppError('AI_REFUSAL', 'El modelo rechazó procesar este contenido.');
-  if (!message?.content) throw new AppError('AI_EMPTY', 'La IA no devolvió ningún plan de edición.');
-
-  let plan: ReelPlan;
-  try {
-    plan = JSON.parse(message.content) as ReelPlan;
-  } catch {
-    throw new AppError('AI_INVALID', 'La respuesta de la IA no es un JSON válido.');
-  }
-  plan.end_card.details_line = safeDetailsLine(plan.end_card.details_line, plan.property);
+  if (!message?.content) throw new AppError('AI_EMPTY', 'La IA no devolvió ningún plan de edición. Inténtalo de nuevo.');
 
   const u = response.usage;
-  const usage: TokenUsage = {
-    input_tokens: u?.prompt_tokens ?? 0,
-    output_tokens: u?.completion_tokens ?? 0,
-    reasoning_tokens: u?.completion_tokens_details?.reasoning_tokens ?? 0,
-    total_tokens: u?.total_tokens ?? 0,
+  return {
+    text: message.content,
+    usage: {
+      input_tokens: u?.prompt_tokens ?? 0,
+      output_tokens: u?.completion_tokens ?? 0,
+      reasoning_tokens: u?.completion_tokens_details?.reasoning_tokens ?? 0,
+      total_tokens: u?.total_tokens ?? 0,
+    },
   };
-  return { plan, usage };
+}
+
+/** Errores 400/404/422 provocados por parámetros, formato o endpoint no soportados (no por la key ni el saldo). */
+function isCompatibilityError(err: unknown): boolean {
+  if (!(err instanceof OpenAI.APIError) || err instanceof OpenAI.APIConnectionError) return false;
+  if (err.code === 'model_not_found' || err.code === 'insufficient_quota') return false;
+  if (err.status === 404) return true;
+  if (err.status !== 400 && err.status !== 422) return false;
+  const haystack = `${err.param ?? ''} ${err.code ?? ''} ${err.message ?? ''}`;
+  return /reasoning|text\.format|response_format|json_schema|schema|strict|unsupported|not supported|unknown parameter|unrecognized|v1\/responses|v1\/chat/i.test(haystack);
+}
+
+function parseJson(text: string): unknown {
+  const cleaned = text.replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  try {
+    return JSON.parse(start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned);
+  } catch {
+    throw new AppError('AI_INVALID', 'La respuesta de la IA no es un JSON válido. Inténtalo de nuevo.');
+  }
+}
+
+const EMPTY_VALUE = /^(null|none|n\/?d|n\/?a|sin dato|sin datos|desconocid[oa]|no indicad[oa]|-+)$/i;
+
+function text(v: unknown, max = 120): string {
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+}
+
+function textOrNull(v: unknown): string | null {
+  const t = text(v);
+  return t && !EMPTY_VALUE.test(t) ? t : null;
+}
+
+function positiveNumber(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : null;
+  if (typeof v !== 'string') return null;
+  // Primer token numérico: "350.000 €" -> 350000, "1.250,50" -> 1250.5, "120 m2" -> 120 (no 1202)
+  const token = v.match(/\d[\d.,]*/)?.[0];
+  if (!token) return null;
+  const n = Number(token.replace(/[.,]$/, '').replace(/\.(?=\d{3}(?:\D|$))/g, '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function maxWords(s: string, n: number): string {
+  return s.split(' ').filter(Boolean).slice(0, n).join(' ');
+}
+
+/** Valida en runtime lo que devuelve el modelo: aunque un modo de respaldo no garantice el esquema, el render nunca recibe basura. */
+function normalizePlan(raw: unknown): ReelPlan {
+  if (!raw || typeof raw !== 'object') throw new AppError('AI_INVALID', 'La IA devolvió un plan vacío. Inténtalo de nuevo.');
+  const r = raw as Record<string, any>;
+  const p = (r.property && typeof r.property === 'object' ? r.property : {}) as Record<string, unknown>;
+
+  const rooms = positiveNumber(p.rooms);
+  const bathrooms = positiveNumber(p.bathrooms);
+  const property: PropertyData = {
+    type: textOrNull(p.type),
+    operation: textOrNull(p.operation),
+    price: positiveNumber(p.price),
+    location: textOrNull(p.location),
+    area_m2: positiveNumber(p.area_m2),
+    rooms: rooms === null ? null : Math.round(rooms),
+    bathrooms: bathrooms === null ? null : Math.round(bathrooms),
+  };
+
+  const clips = (Array.isArray(r.clips) ? r.clips : [])
+    .filter((c: unknown) => c && typeof c === 'object')
+    .map((c: Record<string, unknown>) => ({
+      start_sec: Number(c.start_sec),
+      end_sec: Number(c.end_sec),
+      caption: maxWords(text(c.caption, 60), 6),
+    }))
+    .filter((c: { start_sec: number; end_sec: number }) => Number.isFinite(c.start_sec) && Number.isFinite(c.end_sec))
+    .slice(0, 7);
+
+  const endCard = (r.end_card && typeof r.end_card === 'object' ? r.end_card : {}) as Record<string, unknown>;
+  const fallbackHeadline = [property.type, property.location ? `en ${property.location}` : null].filter(Boolean).join(' ');
+
+  return {
+    property,
+    visual_highlights: (Array.isArray(r.visual_highlights) ? r.visual_highlights : [])
+      .map((h: unknown) => text(h, 40))
+      .filter(Boolean)
+      .slice(0, 8),
+    hook_title: text(r.hook_title, 80) || fallbackHeadline || 'Descubre este inmueble',
+    clips,
+    end_card: {
+      headline: text(endCard.headline, 60) || fallbackHeadline || 'Tu próximo hogar',
+      details_line: safeDetailsLine(text(endCard.details_line, 120), property),
+      cta: text(endCard.cta, 40) || 'Pide información por DM',
+    },
+  };
 }
 
 /** Red de seguridad: si el modelo cuela un "sin dato"/null, se reconstruye la línea solo con datos reales. */
@@ -171,18 +377,22 @@ function safeDetailsLine(line: string, p: PropertyData): string {
 }
 
 function toAppError(err: unknown): AppError {
+  if (err instanceof AppError) return err;
   // Nunca propagamos el mensaje original: OpenAI incluye fragmentos de la key en algunos errores 401.
   if (err instanceof OpenAI.APIConnectionError)
-    return new AppError('AI_TIMEOUT', 'No se pudo conectar con OpenAI. Inténtalo de nuevo.');
+    return new AppError('AI_TIMEOUT', 'No se pudo conectar con OpenAI o tardó demasiado. Inténtalo de nuevo.');
   if (err instanceof OpenAI.APIError) {
-    const code = err.code ?? '';
+    const code = `${err.code ?? ''} ${err.type ?? ''}`;
     if (err.status === 401) return new AppError('INVALID_API_KEY', 'La API key de OpenAI no es válida o ha sido revocada.');
-    if (err.status === 429 && code === 'insufficient_quota')
+    if (err.status === 429 && code.includes('insufficient_quota'))
       return new AppError('NO_CREDIT', 'Tu cuenta de OpenAI no tiene saldo suficiente. Revisa la facturación.');
     if (err.status === 429) return new AppError('RATE_LIMIT', 'OpenAI ha limitado las peticiones. Espera un momento y reintenta.');
-    if (err.status === 403 || err.status === 404 || code === 'model_not_found')
+    if (err.status === 403 && code.includes('unsupported_country'))
+      return new AppError('REGION_BLOCKED', 'OpenAI no admite peticiones desde la región del servidor.');
+    if (err.status === 403 || err.status === 404 || code.includes('model_not_found'))
       return new AppError('MODEL_ACCESS', `Tu cuenta de OpenAI no tiene acceso al modelo ${MODEL}.`);
     if (err.status === 400) return new AppError('AI_BAD_REQUEST', 'OpenAI rechazó la petición (400). Prueba con otro vídeo.');
+    if ((err.status ?? 0) >= 500) return new AppError('AI_UNAVAILABLE', 'OpenAI no está disponible ahora mismo. Inténtalo en unos minutos.');
     return new AppError('AI_ERROR', `Error de OpenAI (${err.status ?? 'red'}). Inténtalo de nuevo.`);
   }
   return new AppError('AI_ERROR', 'Error inesperado al analizar el vídeo con IA.');
