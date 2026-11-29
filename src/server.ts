@@ -5,7 +5,8 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { probeVideo, extractFrames, renderReel } from './video.service';
+import os from 'node:os';
+import { probeVideo, extractFrames, renderReel, checkFfmpeg } from './video.service';
 import {
   analyzeProperty,
   checkApiKey,
@@ -16,7 +17,8 @@ import {
 } from './openai.service';
 
 const PORT = Number(process.env.PORT) || 3000;
-const TMP_ROOT = '/tmp';
+// /tmp en Linux/Render; en Windows (desarrollo local) no existe, así que se usa el temporal del sistema.
+const TMP_ROOT = process.platform === 'win32' ? os.tmpdir() : '/tmp';
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const JOB_TTL_MS = 30 * 60 * 1000;
 const ALLOWED_EXT = new Set(['.mp4', '.mov', '.webm']);
@@ -256,4 +258,7 @@ setInterval(() => void cleanupOldJobs(), 5 * 60 * 1000).unref();
 app.listen(PORT, () => {
   console.log(`Servidor escuchando en http://localhost:${PORT}`);
   void cleanupOldJobs();
+  void checkFfmpeg().then((ok) => {
+    if (!ok) console.error('⚠ No se encontró ffmpeg/ffprobe en el PATH: el procesamiento de vídeo fallará hasta instalarlo.');
+  });
 });

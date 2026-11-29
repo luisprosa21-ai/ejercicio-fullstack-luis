@@ -14,7 +14,11 @@ const MAX_LINE_CHARS = 24;
 const FRAME_COUNT = 26;
 
 const ASSETS_DIR = path.resolve(__dirname, '..', 'assets');
-const FALLBACK_FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf';
+const FALLBACK_FONTS = [
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+  'C:/Windows/Fonts/arialbd.ttf',
+  '/System/Library/Fonts/Supplemental/Arial Bold.ttf',
+];
 
 // Render free tiene 512 MB: limitamos hilos de decodificación/codificación y usamos preset rápido.
 // Todos los segmentos comparten estos parámetros para que el concat demuxer pueda copiar sin recodificar.
@@ -207,14 +211,30 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** FFmpeg acepta '/' también en Windows: así evitamos el doble escapado de '\' y solo hay que proteger "C\:". */
+function toFfmpegPath(p: string): string {
+  return p.replace(/\\/g, '/');
+}
+
 function escapeFilterValue(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'").replace(/%/g, '\\%');
+  return toFfmpegPath(value).replace(/:/g, '\\:').replace(/'/g, "\\'").replace(/%/g, '\\%');
+}
+
+export async function checkFfmpeg(): Promise<boolean> {
+  try {
+    await run('ffmpeg', ['-version']);
+    await run('ffprobe', ['-version']);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function resolveFont(): string {
   const font = path.join(ASSETS_DIR, 'font.ttf');
   if (existsSync(font)) return font;
-  if (existsSync(FALLBACK_FONT)) return FALLBACK_FONT;
+  const fallback = FALLBACK_FONTS.find((f) => existsSync(f));
+  if (fallback) return fallback;
   throw new Error('No se encontró assets/font.ttf ni una fuente de respaldo.');
 }
 
@@ -392,7 +412,7 @@ export async function renderReel(
   onProgress?.(total, total);
 
   const listFile = path.join(outDir, 'concat.txt');
-  await fs.writeFile(listFile, segments.map((s) => `file '${s.replace(/'/g, "'\\''")}'`).join('\n'), 'utf8');
+  await fs.writeFile(listFile, segments.map((s) => `file '${toFfmpegPath(s).replace(/'/g, "'\\''")}'`).join('\n'), 'utf8');
 
   let finalDuration = 0;
   for (const s of segments) finalDuration += await mediaDuration(s);
