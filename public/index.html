@@ -3,9 +3,463 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Reels Inmobiliarios</title>
+  <title>ReelMaker Inmobiliario · Vídeos 9:16 con IA</title>
+  <style>
+    :root {
+      --turquoise: #1db89a;
+      --turquoise-dark: #149178;
+      --yellow: #f5c200;
+      --ink: #0f1419;
+      --ink-2: #1b232c;
+      --muted: #6b7783;
+      --line: #e3e8ec;
+      --bg: #f5f7f8;
+      --card: #ffffff;
+      --danger: #d9433b;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    header {
+      background: var(--ink);
+      color: #fff;
+      padding: 18px 24px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .logo {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, var(--turquoise) 55%, var(--yellow) 55%);
+    }
+    header h1 { font-size: 1.1rem; margin: 0; font-weight: 700; letter-spacing: .2px; }
+    header span { color: #9fb0bd; font-size: .85rem; }
+    main {
+      max-width: 1120px;
+      margin: 28px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+    @media (max-width: 880px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+    .card h2 { font-size: 1.05rem; margin: 0 0 4px; }
+    .card p.sub { margin: 0 0 20px; color: var(--muted); font-size: .9rem; }
+    label { display: block; font-weight: 600; font-size: .88rem; margin: 18px 0 6px; }
+    .hint { color: var(--muted); font-weight: 400; font-size: .8rem; }
+    input[type=password], input[type=text], textarea {
+      width: 100%;
+      padding: 11px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      font: inherit;
+      font-size: .95rem;
+      background: #fbfcfd;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--turquoise);
+      box-shadow: 0 0 0 3px rgba(29, 184, 154, .18);
+    }
+    textarea { min-height: 120px; resize: vertical; }
+    .key-row { position: relative; }
+    .key-row button {
+      position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+      border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: .8rem; padding: 6px 8px;
+    }
+    .drop {
+      border: 2px dashed #c9d3da;
+      border-radius: 12px;
+      padding: 28px 16px;
+      text-align: center;
+      cursor: pointer;
+      background: #fbfcfd;
+      transition: border-color .15s, background .15s;
+    }
+    .drop.over, .drop:hover { border-color: var(--turquoise); background: rgba(29, 184, 154, .06); }
+    .drop strong { color: var(--turquoise-dark); }
+    .drop .file { margin-top: 8px; font-size: .9rem; font-weight: 600; color: var(--ink); }
+    .btn {
+      margin-top: 22px;
+      width: 100%;
+      border: 0;
+      border-radius: 10px;
+      padding: 14px;
+      font: inherit;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--ink);
+      background: var(--yellow);
+      cursor: pointer;
+      transition: transform .05s, filter .15s;
+    }
+    .btn:hover { filter: brightness(1.05); }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; }
+    .btn.secondary { background: var(--turquoise); color: #fff; text-decoration: none; display: block; text-align: center; }
+    .privacy { margin-top: 12px; font-size: .78rem; color: var(--muted); text-align: center; }
+    .alert {
+      display: none;
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #fdecea;
+      color: #8e2a24;
+      border: 1px solid #f5c6c2;
+      font-size: .9rem;
+    }
+    .alert.show { display: block; }
+    .progress-wrap { display: none; }
+    .progress-wrap.show { display: block; }
+    .bar { height: 10px; background: #e8edf0; border-radius: 99px; overflow: hidden; }
+    .bar > div {
+      height: 100%; width: 0;
+      background: linear-gradient(90deg, var(--turquoise), var(--yellow));
+      transition: width .4s ease;
+    }
+    .step-text { display: flex; justify-content: space-between; font-size: .88rem; margin: 10px 0 14px; color: var(--muted); }
+    .phases { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+    .phases li { display: flex; align-items: center; gap: 10px; font-size: .9rem; color: var(--muted); }
+    .phases li::before {
+      content: ""; width: 12px; height: 12px; border-radius: 50%;
+      border: 2px solid #c9d3da; flex: none;
+    }
+    .phases li.active { color: var(--ink); font-weight: 600; }
+    .phases li.active::before { border-color: var(--turquoise); background: rgba(29, 184, 154, .25); animation: pulse 1.2s infinite; }
+    .phases li.done { color: var(--ink); }
+    .phases li.done::before { border-color: var(--turquoise); background: var(--turquoise); }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(29, 184, 154, .15); } }
+    .placeholder {
+      aspect-ratio: 9 / 16;
+      max-height: 560px;
+      margin: 0 auto;
+      border-radius: 22px;
+      background: var(--ink-2);
+      color: #8ea0ad;
+      display: flex; align-items: center; justify-content: center; text-align: center;
+      padding: 24px; font-size: .9rem;
+    }
+    video {
+      display: block;
+      width: 100%;
+      max-width: 315px;
+      aspect-ratio: 9 / 16;
+      margin: 0 auto;
+      border-radius: 22px;
+      background: #000;
+      box-shadow: 0 12px 40px rgba(15, 20, 25, .25);
+    }
+    .result { display: none; }
+    .result.show { display: block; }
+    .data { margin-top: 20px; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-top: 10px;
+    }
+    .field { background: var(--bg); border-radius: 10px; padding: 10px 12px; }
+    .field small { display: block; color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .4px; }
+    .field b { font-size: .95rem; }
+    .field b.null { color: #a9b4bd; font-weight: 500; font-style: italic; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .chip { background: rgba(29, 184, 154, .12); color: var(--turquoise-dark); padding: 4px 10px; border-radius: 99px; font-size: .8rem; font-weight: 600; }
+    h3 { font-size: .9rem; margin: 22px 0 0; }
+    .clips { margin: 10px 0 0; padding: 0; list-style: none; font-size: .85rem; }
+    .clips li { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+    .clips li span:first-child { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 96px; }
+    .usage { margin-top: 18px; font-size: .8rem; color: var(--muted); background: var(--bg); padding: 10px 12px; border-radius: 10px; }
+  </style>
 </head>
 <body>
-  <h1>Reels Inmobiliarios</h1>
+  <header>
+    <div class="logo" aria-hidden="true"></div>
+    <div>
+      <h1>ReelMaker Inmobiliario</h1>
+      <span>Vídeo en bruto → Reel/TikTok 9:16 listo para publicar</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Nuevo reel</h2>
+      <p class="sub">Sube el vídeo del inmueble y una nota con sus datos. La IA selecciona los mejores planos, añade rótulos y monta el reel.</p>
+
+      <form id="form" novalidate>
+        <label for="apiKey">OpenAI API Key <span class="hint">(se usa solo para esta petición)</span></label>
+        <div class="key-row">
+          <input id="apiKey" name="apiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" required />
+          <button type="button" id="toggleKey">Mostrar</button>
+        </div>
+
+        <label>Vídeo del inmueble <span class="hint">(.mp4, .mov, .webm · máx. 250 MB)</span></label>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Seleccionar vídeo">
+          <div>Arrastra el vídeo aquí o <strong>haz clic para seleccionarlo</strong></div>
+          <div class="file" id="fileName"></div>
+          <input type="file" id="video" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden />
+        </div>
+
+        <label for="propertyInfo">Nota del inmueble</label>
+        <textarea id="propertyInfo" name="propertyInfo" placeholder="Ej.: Ático en venta en Marbella, 450.000 €, 110 m², 3 habitaciones, 2 baños, terraza con vistas al mar y piscina comunitaria." required></textarea>
+
+        <button class="btn" type="submit" id="submit">Generar reel</button>
+        <div class="privacy">Tu API key no se guarda en el servidor, en el navegador ni en los logs.</div>
+        <div class="alert" id="alert" role="alert"></div>
+      </form>
+
+      <div class="progress-wrap" id="progressWrap">
+        <h3>Progreso</h3>
+        <div class="step-text"><span id="stepText">Preparando…</span><span id="pctText">0%</span></div>
+        <div class="bar"><div id="bar"></div></div>
+        <ul class="phases" id="phases" style="margin-top:16px">
+          <li data-phase="upload">Subida del vídeo</li>
+          <li data-phase="frames">Extracción de fotogramas</li>
+          <li data-phase="ai">Análisis con IA (gpt-5.4)</li>
+          <li data-phase="render">Renderizado de clips y rótulos</li>
+          <li data-phase="final">Montaje final y música</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Resultado</h2>
+      <p class="sub">Vista previa vertical 720×1280.</p>
+      <div class="placeholder" id="placeholder">Aquí aparecerá tu reel cuando termine el procesamiento.</div>
+
+      <div class="result" id="result">
+        <video id="player" controls playsinline></video>
+        <a class="btn secondary" id="download" href="#">Descargar MP4</a>
+
+        <div class="data">
+          <h3>Datos normalizados</h3>
+          <div class="grid" id="propertyGrid"></div>
+          <h3>Detectado en el vídeo</h3>
+          <div class="chips" id="highlights"></div>
+          <h3>Guion del reel</h3>
+          <ul class="clips" id="clips"></ul>
+          <div class="usage" id="usage"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const form = $('form');
+    const fileInput = $('video');
+    const drop = $('drop');
+    const MAX_BYTES = 250 * 1024 * 1024;
+    const ALLOWED = ['mp4', 'mov', 'webm'];
+    let selectedFile = null;
+    let pollTimer = null;
+
+    const ERROR_HINTS = {
+      INVALID_API_KEY: 'Revisa que la key esté completa y activa en platform.openai.com.',
+      NO_CREDIT: 'Añade saldo en platform.openai.com → Billing.',
+      RATE_LIMIT: 'Espera unos segundos y vuelve a intentarlo.',
+      MODEL_ACCESS: 'Tu organización de OpenAI debe tener acceso a gpt-5.4.',
+      UNSUPPORTED_FORMAT: 'Convierte el vídeo a MP4 (H.264) y vuelve a subirlo.',
+      FILE_TOO_LARGE: 'Recorta o comprime el vídeo por debajo de 250 MB.',
+    };
+
+    $('toggleKey').addEventListener('click', () => {
+      const input = $('apiKey');
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      $('toggleKey').textContent = show ? 'Ocultar' : 'Mostrar';
+    });
+
+    function setFile(file) {
+      hideError();
+      if (!file) return;
+      const ext = file.name.split('.').pop().toLowerCase();
+      if (!ALLOWED.includes(ext)) return showError({ code: 'UNSUPPORTED_FORMAT', message: 'Formato no soportado. Sube un vídeo .mp4, .mov o .webm.' });
+      if (file.size > MAX_BYTES) return showError({ code: 'FILE_TOO_LARGE', message: 'El vídeo supera el límite de 250 MB.' });
+      selectedFile = file;
+      $('fileName').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
+    }
+
+    drop.addEventListener('click', () => fileInput.click());
+    drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+    fileInput.addEventListener('change', () => setFile(fileInput.files[0]));
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => setFile(e.dataTransfer.files[0]));
+
+    function showError(err) {
+      const hint = ERROR_HINTS[err.code];
+      $('progressWrap').classList.remove('show');
+      $('alert').innerHTML = '';
+      const strong = document.createElement('strong');
+      strong.textContent = err.message || 'Ha ocurrido un error.';
+      $('alert').appendChild(strong);
+      if (hint) $('alert').append(document.createElement('br'), hint);
+      $('alert').classList.add('show');
+    }
+    function hideError() { $('alert').classList.remove('show'); }
+
+    function phaseFor(progress, status) {
+      if (status === 'done') return 'complete';
+      if (progress < 30) return 'frames';
+      if (progress < 50) return 'ai';
+      if (progress < 92) return 'render';
+      return 'final';
+    }
+    function setPhase(phase) {
+      const order = ['upload', 'frames', 'ai', 'render', 'final'];
+      const idx = phase === 'complete' ? order.length : order.indexOf(phase);
+      document.querySelectorAll('#phases li').forEach((li, i) => {
+        li.classList.toggle('done', i < idx);
+        li.classList.toggle('active', i === idx);
+      });
+    }
+    function setProgress(pct, text) {
+      const p = Math.max(0, Math.min(100, Math.round(pct)));
+      $('bar').style.width = p + '%';
+      $('pctText').textContent = p + '%';
+      if (text) $('stepText').textContent = text;
+    }
+    function setBusy(busy) {
+      $('submit').disabled = busy;
+      $('submit').textContent = busy ? 'Procesando…' : 'Generar reel';
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      hideError();
+      const apiKey = $('apiKey').value.trim();
+      const propertyInfo = $('propertyInfo').value.trim();
+      if (!apiKey.startsWith('sk-')) return showError({ code: 'INVALID_API_KEY', message: 'Introduce una API key de OpenAI válida (empieza por "sk-").' });
+      if (!selectedFile) return showError({ code: 'NO_VIDEO', message: 'Selecciona un vídeo del inmueble.' });
+      if (propertyInfo.length < 10) return showError({ code: 'INVALID_PROPERTY_INFO', message: 'Describe el inmueble con al menos 10 caracteres.' });
+
+      const data = new FormData();
+      data.append('apiKey', apiKey);
+      data.append('propertyInfo', propertyInfo);
+      data.append('video', selectedFile);
+
+      $('result').classList.remove('show');
+      $('placeholder').style.display = '';
+      $('progressWrap').classList.add('show');
+      setBusy(true);
+      setPhase('upload');
+      setProgress(0, 'Subiendo vídeo…');
+
+      // XHR en lugar de fetch para poder mostrar el progreso real de subida.
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/process');
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable) setProgress((ev.loaded / ev.total) * 15, `Subiendo vídeo… ${Math.round((ev.loaded / ev.total) * 100)}%`);
+      };
+      xhr.onload = () => {
+        let body = null;
+        try { body = JSON.parse(xhr.responseText); } catch {}
+        if (xhr.status === 202 && body?.jobId) return startPolling(body.jobId);
+        setBusy(false);
+        if (xhr.status === 413 && !body) body = { error: { code: 'FILE_TOO_LARGE', message: 'El vídeo supera el límite de 250 MB.' } };
+        showError(body?.error || { message: `Error del servidor (${xhr.status}).` });
+      };
+      xhr.onerror = () => { setBusy(false); showError({ message: 'No se pudo conectar con el servidor.' }); };
+      xhr.send(data);
+    });
+
+    function startPolling(jobId) {
+      setPhase('frames');
+      setProgress(15, 'En cola…');
+      const tick = async () => {
+        try {
+          const res = await fetch(`/api/status/${jobId}`);
+          const job = await res.json();
+          if (!res.ok) throw job.error || { message: 'Trabajo no encontrado.' };
+          if (job.status === 'error') {
+            finish();
+            return showError(job.error || { message: 'Error al procesar el vídeo.' });
+          }
+          setPhase(phaseFor(job.progress, job.status));
+          setProgress(15 + job.progress * 0.85, job.step);
+          if (job.status === 'done') {
+            finish();
+            renderResult(job);
+            return;
+          }
+        } catch (err) {
+          finish();
+          return showError(err.message ? err : { message: 'Se perdió la conexión con el servidor.' });
+        }
+        pollTimer = setTimeout(tick, 2000);
+      };
+      tick();
+    }
+    function finish() { clearTimeout(pollTimer); setBusy(false); }
+
+    function renderResult(job) {
+      const s = job.summary;
+      $('placeholder').style.display = 'none';
+      $('result').classList.add('show');
+      $('player').src = job.videoUrl;
+      $('download').href = job.videoUrl + '?download=1';
+
+      const fmt = new Intl.NumberFormat('es-ES');
+      const p = s.property;
+      const fields = [
+        ['Tipo', p.type],
+        ['Operación', p.operation],
+        ['Precio', p.price != null ? fmt.format(p.price) + ' €' : null],
+        ['Ubicación', p.location],
+        ['Superficie', p.area_m2 != null ? fmt.format(p.area_m2) + ' m²' : null],
+        ['Habitaciones', p.rooms],
+        ['Baños', p.bathrooms],
+      ];
+      $('propertyGrid').replaceChildren(...fields.map(([k, v]) => {
+        const div = document.createElement('div');
+        div.className = 'field';
+        const small = document.createElement('small');
+        small.textContent = k;
+        const b = document.createElement('b');
+        if (v == null || v === '') { b.textContent = 'No indicado'; b.className = 'null'; } else b.textContent = v;
+        div.append(small, b);
+        return div;
+      }));
+
+      $('highlights').replaceChildren(...(s.visual_highlights.length ? s.visual_highlights : ['—']).map((h) => {
+        const span = document.createElement('span');
+        span.className = 'chip';
+        span.textContent = h;
+        return span;
+      }));
+
+      const items = s.clips.map((c, i) => {
+        const li = document.createElement('li');
+        const t = document.createElement('span');
+        t.textContent = `${c.start_sec.toFixed(1)}–${c.end_sec.toFixed(1)} s`;
+        const cap = document.createElement('span');
+        cap.textContent = (i === 0 ? `★ ${s.hook_title} · ` : '') + (c.caption || '—');
+        li.append(t, cap);
+        return li;
+      });
+      const end = document.createElement('li');
+      end.innerHTML = '<span>Cierre · 3 s</span><span></span>';
+      end.lastChild.textContent = [s.end_card.headline, s.end_card.details_line, s.end_card.cta].filter(Boolean).join(' · ');
+      $('clips').replaceChildren(...items, end);
+
+      const u = s.usage;
+      $('usage').textContent =
+        `Duración: ${s.duration.toFixed(1)} s${s.has_music ? ' · con música' : ' · sin música'} — ` +
+        `Tokens: ${fmt.format(u.input_tokens)} entrada · ${fmt.format(u.output_tokens)} salida` +
+        (u.reasoning_tokens ? ` (${fmt.format(u.reasoning_tokens)} razonamiento)` : '') +
+        ` · ${fmt.format(u.total_tokens)} total`;
+    }
+  </script>
 </body>
 </html>
