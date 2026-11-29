@@ -1,10 +1,131 @@
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
+import multer from 'multer';
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { probeVideo, extractFrames, renderReel } from './video.service';
+import { analyzeProperty, AppError, type PropertyData, type TokenUsage } from './openai.service';
+
+const PORT = Number(process.env.PORT) || 3000;
+const TMP_ROOT = '/tmp';
+const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+const JOB_TTL_MS = 30 * 60 * 1000;
+const ALLOWED_EXT = new Set(['.mp4', '.mov', '.webm']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type JobStatus = 'queued' | 'processing' | 'done' | 'error';
+
+interface JobSummary {
+  property: PropertyData;
+  visual_highlights: string[];
+  hook_title: string;
+  end_card: { headline: string; details_line: string; cta: string };
+  clips: Array<{ start_sec: number; end_sec: number; caption: string }>;
+  duration: number;
+  has_music: boolean;
+  usage: TokenUsage;
+}
+
+interface Job {
+  status: JobStatus;
+  progress: number;
+  step: string;
+  videoUrl: string | null;
+  summary: JobSummary | null;
+  error: { code: string; message: string } | null;
+  createdAt: number;
+  dir: string;
+  outputPath: string | null;
+}
+
+// Intencionadamente NO hay campo apiKey: la key solo existe en el closure del pipeline (BYOK).
+const jobs = new Map<string, Job>();
+
+declare global {
+  namespace Express {
+    interface Request {
+      jobId?: string;
+    }
+  }
+}
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, cb) => {
+      const dir = path.join(TMP_ROOT, req.jobId!);
+      fs.mkdir(dir, { recursive: true }).then(() => cb(null, dir), (err) => cb(err as Error, dir));
+    },
+    filename: (_req, file, cb) => cb(null, `input${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_EXT.has(path.extname(file.originalname).toLowerCase())) cb(null, true);
+    else cb(new AppError('UNSUPPORTED_FORMAT', 'Formato no soportado. Sube un vídeo .mp4, .mov o .webm.'));
+  },
+});
+
+// Un único pipeline a la vez: dos FFmpeg en paralelo no caben en 512 MB de RAM.
+let pipelineQueue: Promise<void> = Promise.resolve();
+
+function updateJob(jobId: string, patch: Partial<Job>): void {
+  const job = jobs.get(jobId);
+  if (job) Object.assign(job, patch);
+}
+
+async function runPipeline(jobId: string, apiKey: string, propertyInfo: string, videoPath: string): Promise<void> {
+  const job = jobs.get(jobId);
+  if (!job) return;
+  try {
+    updateJob(jobId, { status: 'processing', progress: 8, step: 'Analizando vídeo' });
+    const info = await probeVideo(videoPath);
+
+    updateJob(jobId, { progress: 12, step: 'Extrayendo fotogramas' });
+    const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
+
+    updateJob(jobId, { progress: 30, step: 'Analizando con IA (gpt-5.4)' });
+    const { plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration);
+    await fs.rm(path.join(job.dir, 'frames'), { recursive: true, force: true });
+
+    updateJob(jobId, { progress: 50, step: 'Renderizando clips' });
+    const result = await renderReel(videoPath, plan, job.dir, info, (done, total) => {
+      updateJob(jobId, {
+        progress: 50 + Math.round((done / total) * 42),
+        step: done < total ? `Renderizando clip ${done + 1} de ${total - 1}` : 'Montaje final y música',
+      });
+    });
+
+    updateJob(jobId, {
+      status: 'done',
+      progress: 100,
+      step: 'Completado',
+      outputPath: result.outputPath,
+      videoUrl: `/api/video/${jobId}`,
+      summary: {
+        property: plan.property,
+        visual_highlights: plan.visual_highlights,
+        hook_title: plan.hook_title,
+        end_card: plan.end_card,
+        clips: result.clips,
+        duration: result.duration,
+        has_music: result.hasMusic,
+        usage,
+      },
+    });
+    console.log(`[job ${jobId}] completado (${result.duration}s, ${usage.total_tokens} tokens)`);
+  } catch (err) {
+    const error =
+      err instanceof AppError
+        ? { code: err.code, message: err.message }
+        : { code: 'PROCESSING_ERROR', message: 'No se pudo procesar el vídeo. Comprueba que el archivo no esté dañado.' };
+    // Solo registramos el código y el detalle técnico de FFmpeg, nunca el objeto de error de OpenAI (BYOK).
+    console.error(`[job ${jobId}] error ${error.code}`, err instanceof AppError ? '' : (err as Error).message);
+    updateJob(jobId, { status: 'error', step: 'Error', error });
+  }
+}
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
-
 app.use(cors());
 app.use(express.static(path.resolve(__dirname, '..', 'public')));
 
@@ -12,6 +133,103 @@ app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
 });
 
+app.post(
+  '/api/process',
+  (req, _res, next) => {
+    req.jobId = randomUUID();
+    next();
+  },
+  upload.single('video'),
+  async (req: Request, res: Response) => {
+    const jobId = req.jobId!;
+    const dir = path.join(TMP_ROOT, jobId);
+    const fail = async (status: number, code: string, message: string) => {
+      await fs.rm(dir, { recursive: true, force: true });
+      res.status(status).json({ error: { code, message } });
+    };
+
+    const apiKey = String(req.body?.apiKey ?? '').trim();
+    const propertyInfo = String(req.body?.propertyInfo ?? '').trim();
+
+    if (!req.file) return fail(400, 'NO_VIDEO', 'Adjunta un vídeo del inmueble.');
+    if (!/^sk-[A-Za-z0-9_\-]{20,}$/.test(apiKey))
+      return fail(400, 'INVALID_API_KEY', 'La API key de OpenAI no tiene un formato válido (debe empezar por "sk-").');
+    if (propertyInfo.length < 10)
+      return fail(400, 'INVALID_PROPERTY_INFO', 'Describe el inmueble con al menos 10 caracteres.');
+    if (propertyInfo.length > 3000)
+      return fail(400, 'INVALID_PROPERTY_INFO', 'La descripción del inmueble no puede superar 3000 caracteres.');
+
+    jobs.set(jobId, {
+      status: 'queued',
+      progress: 5,
+      step: 'En cola',
+      videoUrl: null,
+      summary: null,
+      error: null,
+      createdAt: Date.now(),
+      dir,
+      outputPath: null,
+    });
+    res.status(202).json({ jobId });
+
+    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, apiKey, propertyInfo, req.file!.path));
+  },
+);
+
+app.get('/api/status/:jobId', (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: { code: 'JOB_NOT_FOUND', message: 'Trabajo no encontrado o caducado.' } });
+    return;
+  }
+  const { status, progress, step, videoUrl, summary, error } = job;
+  res.json({ status, progress, step, videoUrl, summary, error });
+});
+
+app.get('/api/video/:jobId', (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job || job.status !== 'done' || !job.outputPath || !existsSync(job.outputPath)) {
+    res.status(404).json({ error: { code: 'VIDEO_NOT_FOUND', message: 'Vídeo no disponible.' } });
+    return;
+  }
+  if (req.query.download !== undefined) res.download(job.outputPath, `reel-${req.params.jobId.slice(0, 8)}.mp4`);
+  else res.sendFile(job.outputPath);
+});
+
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (_req.jobId) void fs.rm(path.join(TMP_ROOT, _req.jobId), { recursive: true, force: true });
+  if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+    res.status(413).json({ error: { code: 'FILE_TOO_LARGE', message: 'El vídeo supera el límite de 250 MB.' } });
+    return;
+  }
+  if (err instanceof AppError) {
+    res.status(400).json({ error: { code: err.code, message: err.message } });
+    return;
+  }
+  console.error('Error no controlado:', (err as Error)?.message);
+  res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Error interno del servidor.' } });
+});
+
+async function cleanupOldJobs(): Promise<void> {
+  const now = Date.now();
+  for (const [id, job] of jobs) {
+    if (now - job.createdAt > JOB_TTL_MS && job.status !== 'processing' && job.status !== 'queued') jobs.delete(id);
+  }
+  const entries = await fs.readdir(TMP_ROOT, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    // Solo carpetas con nombre UUID: /tmp es compartido y no debemos tocar nada ajeno.
+    if (!entry.isDirectory() || !UUID_RE.test(entry.name)) continue;
+    const job = jobs.get(entry.name);
+    if (job && (job.status === 'processing' || job.status === 'queued')) continue;
+    const dir = path.join(TMP_ROOT, entry.name);
+    const stat = await fs.stat(dir).catch(() => null);
+    if (stat && now - stat.mtimeMs > JOB_TTL_MS) await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+setInterval(() => void cleanupOldJobs(), 5 * 60 * 1000).unref();
+
 app.listen(PORT, () => {
   console.log(`Servidor escuchando en http://localhost:${PORT}`);
+  void cleanupOldJobs();
 });
