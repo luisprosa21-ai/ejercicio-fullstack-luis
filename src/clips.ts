@@ -11,6 +11,13 @@ export const IMPORTANCE_DURATION: Record<Importance, { min: number; max: number 
   standard: { min: 2.0, max: 3.0 },
 };
 
+/** Clip 1 (hook): el plano más impactante, corto y directo. */
+export const HOOK_DURATION = { min: 2.0, max: 3.0 };
+/** Plano secuencia que enlaza estancias contiguas en un mismo movimiento de cámara. */
+export const CONTINUOUS_MAX_SEC = 6.5;
+/** Fusión de clips consecutivos y cronológicos separados por un hueco pequeño (evita jump cuts). */
+export const MERGE = { maxGapSec: 1.2, maxSpanSec: 7.0 };
+
 export const TOTAL_DURATION = { min: 25, max: 38 };
 export const MAX_OVERLAP_SEC = 0.3;
 export const MIN_CLIP_SEC = 1.5;
@@ -21,6 +28,9 @@ export interface ClipLike {
   end_sec: number;
   caption: string;
   importance?: Importance | string;
+  /** Bloque comercial (Zona social, Exterior, Cocina, Zona privada...). */
+  block?: string;
+  continuous_shot?: boolean;
 }
 
 export interface InventoryItem {
@@ -43,9 +53,16 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 const len = (c: { start_sec: number; end_sec: number }) => c.end_sec - c.start_sec;
 const overlap = (a: ClipLike, b: ClipLike) => Math.min(a.end_sec, b.end_sec) - Math.max(a.start_sec, b.start_sec);
 
-/** Ajusta la duración al rango de su importancia, desplazando el inicio si choca con el final del vídeo. */
-function fitLength<T extends ClipLike>(clip: T, duration: number): T {
-  const range = IMPORTANCE_DURATION[importanceOf(clip)];
+/** Rango de duración de un clip: hook, plano secuencia o el de su importancia. */
+function rangeFor(clip: ClipLike, isHook: boolean): { min: number; max: number } {
+  if (isHook) return HOOK_DURATION;
+  const base = IMPORTANCE_DURATION[importanceOf(clip)];
+  return clip.continuous_shot ? { min: base.min, max: Math.max(base.max, CONTINUOUS_MAX_SEC) } : base;
+}
+
+/** Ajusta la duración a su rango, desplazando el inicio si choca con el final del vídeo. */
+function fitLength<T extends ClipLike>(clip: T, duration: number, isHook = false): T {
+  const range = rangeFor(clip, isHook);
   let { start_sec: start, end_sec: end } = clip;
   const target = Math.min(Math.max(end - start, range.min), range.max);
   end = start + target;
@@ -103,9 +120,32 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     if (start >= duration - MIN_CLIP_SEC / 2) continue; // apunta fuera del vídeo: mejor descartar que repetir el final
     start = Math.min(Math.max(0, start), duration);
     end = Math.min(Math.max(0, end), duration);
-    const fitted = fitLength({ ...raw, importance: importanceOf(raw), start_sec: start, end_sec: end }, duration);
+    const fitted = fitLength({ ...raw, importance: importanceOf(raw), start_sec: start, end_sec: end }, duration, accepted.length === 0);
     const trimmed = trimAgainst(fitted, accepted);
     if (trimmed && accepted.length < MAX_CLIPS) accepted.push(trimmed);
+  }
+
+  // 1b) Fusión: clips consecutivos y cronológicos con hueco ≤ 1.2 s se unen si el resultado dura ≤ 7 s.
+  //     Un salto tan pequeño dentro del mismo recorrido se percibe como un corte brusco (jump cut).
+  //     El hook (clip 1) no se fusiona: debe seguir siendo corto.
+  for (let i = 1; i < accepted.length - 1; ) {
+    const cur = accepted[i];
+    const next = accepted[i + 1];
+    const gap = next.start_sec - cur.end_sec;
+    const span = next.end_sec - cur.start_sec;
+    if (gap >= -MAX_OVERLAP_SEC && gap <= MERGE.maxGapSec && span <= MERGE.maxSpanSec) {
+      accepted[i] = {
+        ...cur,
+        end_sec: round2(next.end_sec),
+        importance: importanceOf(cur) === 'hero' || importanceOf(next) === 'hero' ? 'hero' : 'standard',
+        continuous_shot: true,
+        caption: cur.caption || next.caption,
+        block: cur.block || next.block,
+      };
+      accepted.splice(i + 1, 1);
+    } else {
+      i++;
+    }
   }
 
   // 2) Cobertura del inventario: cada atractivo debe aparecer en algún clip.
@@ -125,8 +165,11 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     );
     const added = trimAgainst(draft, accepted);
     if (added && covers(added, t)) {
-      // Atractivo hero justo después del hook; el resto, antes del cierre.
-      accepted.splice(importance === 'hero' ? Math.min(1, accepted.length) : accepted.length, 0, added);
+      const at = insertionIndex(accepted, t, importance);
+      // Se une al bloque junto al que se inserta (mismo tramo del recorrido): transición de corte, sin saltos.
+      // Justo tras el hook hereda el bloque del primer tramo comercial, no el del hook.
+      const host = at > 1 ? accepted[at - 1] : accepted[at];
+      accepted.splice(at, 0, { ...added, block: host?.block ?? added.block });
       coverage.push({ item: item.item, timestamp_sec: t, status: 'added' });
     } else {
       coverage.push({ item: item.item, timestamp_sec: t, status: 'missing' });
@@ -159,6 +202,28 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
   // 4) Red de seguridad: con menos de 3 clips válidos se reparte el vídeo uniformemente.
   const clips = accepted.length >= 3 || (duration < 8 && accepted.length >= 1) ? accepted : fallbackClips(input, duration);
   return { clips, coverage, totalSec: round2(clips.reduce((s, c) => s + len(c), 0)) };
+}
+
+/**
+ * Punto de inserción de un atractivo rescatado sin romper un bloque contiguo: al final del tramo de
+ * clips del mismo bloque que el clip cronológicamente más cercano. Sin bloques (planes antiguos):
+ * hero justo después del hook y el resto antes del cierre.
+ */
+function insertionIndex(clips: ClipLike[], t: number, importance: Importance): number {
+  const hasBlocks = clips.some((c) => c.block);
+  if (!hasBlocks) return importance === 'hero' ? Math.min(1, clips.length) : clips.length;
+  // El hook es un extracto suelto, no un bloque: se busca el bloque comercial más cercano en el tiempo.
+  if (clips.length <= 1) return clips.length;
+  let nearest = 1;
+  let best = Infinity;
+  clips.forEach((c, i) => {
+    if (i === 0) return;
+    const d = t < c.start_sec ? c.start_sec - t : t > c.end_sec ? t - c.end_sec : 0;
+    if (d < best) [best, nearest] = [d, i];
+  });
+  let end = nearest;
+  while (end + 1 < clips.length && clips[end + 1].block && clips[end + 1].block === clips[nearest].block) end++;
+  return end + 1;
 }
 
 function fallbackClips<T extends ClipLike>(original: T[], duration: number): T[] {

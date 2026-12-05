@@ -142,6 +142,8 @@ export interface ArtClip {
   end_sec: number;
   caption: string;
   importance?: 'hero' | 'standard' | string;
+  block?: string;
+  continuous_shot?: boolean;
   subtitle_detail?: string;
   transition_in?: Transition | string;
   text_layout?: TextLayout | string;
@@ -159,6 +161,8 @@ export interface SanitizedClip {
   end_sec: number;
   caption: string;
   importance: 'hero' | 'standard';
+  block: string;
+  continuous_shot: boolean;
   subtitle_detail: string;
   transition_in: Transition;
   text_layout: TextLayout;
@@ -189,6 +193,8 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     end_sec: clip.end_sec,
     caption: clip.caption ?? '',
     importance: clip.importance === 'hero' ? 'hero' : 'standard',
+    block: (clip.block ?? '').trim(),
+    continuous_shot: clip.continuous_shot === true,
     subtitle_detail: (clip.subtitle_detail ?? '').trim(),
     transition_in: sanitizeTransition(style, clip.transition_in, i),
     text_layout: isTextLayout(clip.text_layout) ? clip.text_layout : style.layoutCycle[i % style.layoutCycle.length],
@@ -196,6 +202,16 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
   }));
 
   if (out[0]?.text_layout === 'clean_no_text') out[0].text_layout = 'center_bold';
+
+  // Transiciones con sentido editorial: dentro de un mismo bloque comercial, corte; al cambiar de
+  // bloque, la transición animada de la familia. Solo cuando el plan trae bloques.
+  for (let i = 1; i < out.length; i++) {
+    const prev = normalizeBlock(out[i - 1].block);
+    const cur = normalizeBlock(out[i].block);
+    if (!prev || !cur) continue;
+    if (prev === cur) out[i].transition_in = 'cut';
+    else if (out[i].transition_in === 'cut') out[i].transition_in = style.defaultTransition;
+  }
 
   if (out.length >= 3) {
     const length = (i: number) => out[i].end_sec - out[i].start_sec;
@@ -233,6 +249,15 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     music_mood: isMusicMood(art.music_mood) ? art.music_mood : style.defaultMood,
     clips: out,
   };
+}
+
+function normalizeBlock(block: string): string {
+  return block
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 /** Texto del catálogo para el prompt, generado desde la misma fuente que usa el render. */

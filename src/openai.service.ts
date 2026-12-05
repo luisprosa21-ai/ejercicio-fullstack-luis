@@ -93,11 +93,13 @@ export const REEL_SCHEMA: Record<string, unknown> = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['start_sec', 'end_sec', 'importance', 'transition_in', 'text_layout', 'text_animation', 'caption', 'subtitle_detail'],
+        required: ['start_sec', 'end_sec', 'importance', 'block', 'continuous_shot', 'transition_in', 'text_layout', 'text_animation', 'caption', 'subtitle_detail'],
         properties: {
           start_sec: { type: 'number' },
           end_sec: { type: 'number' },
           importance: { type: 'string', enum: ['hero', 'standard'] },
+          block: { type: 'string' },
+          continuous_shot: { type: 'boolean' },
           transition_in: { type: 'string', enum: [...TRANSITIONS] },
           text_layout: { type: 'string', enum: [...TEXT_LAYOUTS] },
           text_animation: { type: 'string', enum: [...TEXT_ANIMATIONS] },
@@ -119,7 +121,7 @@ export const REEL_SCHEMA: Record<string, unknown> = {
   },
 };
 
-const BASE_PROMPT = `Eres director de arte de vídeo y copywriter inmobiliario experto en Reels/TikTok en España.
+export const BASE_PROMPT = `Eres director de arte de vídeo y copywriter inmobiliario experto en Reels/TikTok en España.
 Recibes la nota libre de un inmueble y fotogramas de un vídeo en bruto, cada uno con su timestamp en segundos.
 Decides el montaje completo; un motor FFmpeg lo ejecutará tal cual.
 
@@ -137,10 +139,13 @@ ${describeStylesForPrompt()}
 
 MONTAJE (nivel clip)
 6. "clips": duración total entre 25 y 38 s. start_sec/end_sec dentro del vídeo y basados en los timestamps de los fotogramas. No solapes clips (máximo 0.3 s) ni repitas el mismo intervalo o plano.
+   El PRIMER clip (hook) es el plano más impactante de la vivienda y dura entre 2.0 y 3.0 s.
    "importance": "hero" para salón principal, piscina, barbacoa, vistas o fachada: entre 3.5 y 5.0 s para mostrarlos con calma. "standard" para dormitorios, baños, cocina o pasillos: entre 2.0 y 3.0 s.
+   "block": bloque comercial del clip ("Hook", "Zona social", "Exterior / Atractivos", "Cocina", "Zona privada", "Extras"...). Tras el hook, agrupa el recorrido en bloques ordenados según lo que mejor vende la propiedad: los clips de un mismo bloque van seguidos y NUNCA se mezclan clips sueltos de distintas estancias al azar.
+   "continuous_shot": true si el clip es un plano secuencia continuo que enlaza estancias contiguas en un mismo movimiento fluido (p. ej. del salón a la terraza); en ese caso puede durar hasta 6.5 s y no debe partirse.
    Arco narrativo comercial obligatorio, no cronológico: Hook de impacto (exterior, vistas, piscina o salón luminoso) -> Zona social -> Zona privada (dormitorios, baños) -> Exterior/Extras -> Cierre.
 7. Descarta estrictamente planos feos o muertos: cuartos técnicos, lavadoras, depuradoras, pintura desconchada, garajes oscuros, pasillos vacíos, paredes sin interés, planos movidos o desenfocados.
-8. "transition_in" (cómo entra cada clip; el primero es siempre "cut"): usa "cut" cuando el clip muestra la MISMA estancia que el anterior desde otro ángulo, y una transición de la familia elegida (distinta de "cut") cuando cambias de estancia. Usa solo transiciones permitidas para la familia.
+8. "transition_in" (cómo entra cada clip; el primero es siempre "cut"): "cut" cuando el clip pertenece al MISMO bloque o estancia que el anterior; una transición animada de la familia elegida (distinta de "cut") ÚNICAMENTE al saltar de un bloque comercial a otro. Usa solo transiciones permitidas para la familia.
 9. "text_layout": "center_bold" (titular grande centrado), "lower_third_left" (rótulo abajo a la izquierda), "top_badge" (bloque en la zona superior), "clean_no_text" (sin texto).
    - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text", y al menos uno debe ser un clip "hero" (las mejores vistas o estancias amplias), para dar respiro visual y acabado cinematográfico. Nunca en el primer clip.
    - Alterna layouts con coherencia: no repitas el mismo layout en clips seguidos.
@@ -151,21 +156,21 @@ MONTAJE (nivel clip)
 14. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.`;
 
 /** Las reglas de marca van al final del prompt para que prevalezcan sobre las genéricas de arriba. */
-const withRules = (rules: string[]) =>
-  `${BASE_PROMPT}\n\nREGLAS DE MARCA Y DEL USUARIO (obligatorias, prevalecen sobre las anteriores):\n${rules.join('\n')}`;
+const withRules = (base: string, rules: string[]) =>
+  `${base}\n\nREGLAS DE MARCA Y DEL USUARIO (obligatorias, prevalecen sobre las anteriores):\n${rules.join('\n')}`;
 
-export function buildSystemPrompt(brand?: BrandConfig, forcedStyle?: VisualStyleId | null): string {
+export function buildSystemPrompt(brand?: BrandConfig, forcedStyle?: VisualStyleId | null, base = BASE_PROMPT): string {
   const rules: string[] = [];
   if (forcedStyle)
     rules.push(`- "visual_style" debe ser EXACTAMENTE "${forcedStyle}" (elegido por el usuario); usa solo las transiciones permitidas para esa familia.`);
-  if (!brand) return rules.length ? withRules(rules) : BASE_PROMPT;
+  if (!brand) return rules.length ? withRules(base, rules) : base;
   if (brand.agencyName)
     rules.push(`- El reel lo publica la inmobiliaria "${brand.agencyName}": mantén un tono coherente con una marca profesional; no inventes otros nombres de agencia.`);
   if (brand.ctaText)
     rules.push(`- "end_card.cta" debe ser EXACTAMENTE este texto, sin cambiar ni una letra: "${brand.ctaText}".`);
   if (!brand.showPrice)
     rules.push('- PROHIBIDO mostrar el precio: NO incluyas el precio, importes, cifras en euros ni "€" en "hook_title", en ningún "caption" o "subtitle_detail" ni en la "end_card". Sí puedes rellenar "property.price" con el dato de la nota (es solo para uso interno).');
-  return rules.length ? withRules(rules) : BASE_PROMPT;
+  return rules.length ? withRules(base, rules) : base;
 }
 
 function buildJsonFallbackPrompt(brand?: BrandConfig, forcedStyle?: VisualStyleId | null): string {
@@ -358,7 +363,7 @@ function isCompatibilityError(err: unknown): boolean {
   return /reasoning|text\.format|response_format|json_schema|schema|strict|unsupported|not supported|unknown parameter|unrecognized|v1\/responses|v1\/chat/i.test(haystack);
 }
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   const cleaned = text.replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
@@ -395,7 +400,7 @@ function maxWords(s: string, n: number): string {
 }
 
 /** Valida en runtime lo que devuelve el modelo: aunque un modo de respaldo no garantice el esquema, el render nunca recibe basura. */
-function normalizePlan(raw: unknown): ReelPlan {
+export function normalizePlan(raw: unknown): ReelPlan {
   if (!raw || typeof raw !== 'object') throw new AppError('AI_INVALID', 'La IA devolvió un plan vacío. Inténtalo de nuevo.');
   const r = raw as Record<string, any>;
   const p = (r.property && typeof r.property === 'object' ? r.property : {}) as Record<string, unknown>;
@@ -419,6 +424,8 @@ function normalizePlan(raw: unknown): ReelPlan {
       end_sec: Number(c.end_sec),
       caption: maxWords(text(c.caption, 60), 6),
       importance: c.importance === 'hero' ? 'hero' : 'standard',
+      block: text(c.block, 40),
+      continuous_shot: c.continuous_shot === true,
       subtitle_detail: maxWords(text(c.subtitle_detail, 40), 6),
       transition_in: text(c.transition_in, 20),
       text_layout: text(c.text_layout, 20),
