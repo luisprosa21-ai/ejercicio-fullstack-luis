@@ -60,7 +60,7 @@
     .card p.sub { margin: 0 0 20px; color: var(--muted); font-size: .9rem; }
     label { display: block; font-weight: 600; font-size: .88rem; margin: 18px 0 6px; }
     .hint { color: var(--muted); font-weight: 400; font-size: .8rem; }
-    input[type=password], input[type=text], textarea {
+    input[type=password], input[type=text], textarea, select {
       width: 100%;
       padding: 11px 12px;
       border: 1px solid var(--line);
@@ -238,6 +238,14 @@
           <input type="file" id="video" accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm" hidden />
         </div>
 
+        <label for="visualStyle">Estilo visual <span class="hint">(fuerza una plantilla para generar versiones distintas del mismo vídeo)</span></label>
+        <select id="visualStyle" name="visualStyle">
+          <option value="auto" selected>Automático (IA)</option>
+          <option value="editorial_luxury">Editorial Luxury</option>
+          <option value="urban_dynamic">Urban Dynamic</option>
+          <option value="warm_minimal">Warm Minimal</option>
+        </select>
+
         <label for="propertyInfo">Nota del inmueble</label>
         <textarea id="propertyInfo" name="propertyInfo" placeholder="Ej.: Ático en venta en Marbella, 450.000 €, 110 m², 3 habitaciones, 2 baños, terraza con vistas al mar y piscina comunitaria." required></textarea>
 
@@ -268,6 +276,7 @@
       <div class="result" id="result">
         <video id="player" controls playsinline></video>
         <a class="btn secondary" id="download" href="#">Descargar MP4</a>
+        <div class="demo-note" id="engineNote"></div>
         <div class="demo-note" id="demoNote">Generado en <b>modo demo</b>: sin análisis de IA. Los clips están repartidos uniformemente y los datos se han leído de la nota con reglas simples. Usa tu API key para la selección inteligente de planos.</div>
 
         <div class="data">
@@ -419,6 +428,7 @@
       if (demo) data.append('demo', 'true');
       else data.append('apiKey', apiKey);
       data.append('propertyInfo', propertyInfo);
+      data.append('visualStyle', $('visualStyle').value);
       data.append('video', selectedFile);
 
       $('result').classList.remove('show');
@@ -533,13 +543,24 @@
       if (s.art) {
         const art = document.createElement('li');
         art.innerHTML = '<span>Dirección</span><span></span>';
-        art.lastChild.textContent = `Estilo ${s.art.visual_style} · hook ${s.art.hook_variant} · música ${s.art.music_mood}${s.art.music ? ` (${s.art.music})` : ''}`;
+        art.lastChild.textContent =
+          `Estilo ${s.art.visual_style}${s.art.forced_style ? ' (elegido)' : ''} · hook ${s.art.hook_variant} · música ${s.art.music_mood}` +
+          `${s.art.music ? ` (${s.art.music})` : ''} · motor ${s.art.engine}`;
         items.unshift(art);
       }
       const end = document.createElement('li');
       end.innerHTML = '<span>Cierre · 3 s</span><span></span>';
       end.lastChild.textContent = [s.end_card.headline, s.end_card.details_line, s.end_card.cta].filter(Boolean).join(' · ');
+      if (s.coverage && s.coverage.length) {
+        const cov = document.createElement('li');
+        cov.innerHTML = '<span>Inventario</span><span></span>';
+        const label = { covered: '✓', added: '+ añadido', missing: '✗ sin clip' };
+        cov.lastChild.textContent = s.coverage.map((c) => `${c.item} ${label[c.status]}`).join(' · ');
+        items.push(cov);
+      }
       $('clips').replaceChildren(...items, end);
+      $('engineNote').textContent = s.engine_warning || '';
+      $('engineNote').classList.toggle('show', Boolean(s.engine_warning));
 
       const u = s.usage;
       if (isDemo) {
