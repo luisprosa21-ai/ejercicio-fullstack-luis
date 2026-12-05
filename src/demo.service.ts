@@ -1,4 +1,5 @@
 import { buildDetailsLine, type PropertyData, type ReelPlan } from './openai.service';
+import { STYLES, sanitizeArtDirection, type HookVariant, type VisualStyleId } from './styles';
 
 /**
  * Modo demo: genera un plan de edición sin IA para probar el pipeline de FFmpeg y la UI sin API key.
@@ -65,26 +66,67 @@ export function parsePropertyInfo(info: string): PropertyData {
   };
 }
 
+/** Familia estética por reglas simples sobre la nota (el modo con IA la decide gpt-5.4 viendo el vídeo). */
+export function pickDemoStyle(info: string, property: PropertyData): VisualStyleId {
+  const lower = info.toLowerCase();
+  if (/reform|inversi|oportunidad|rentabilidad|a reformar|para entrar/.test(lower)) return 'bold_showcase';
+  if (property.operation === 'alquiler' || /estudio|loft|joven|estudiantes/.test(lower)) return 'urban_dynamic';
+  if (/ático|atico|chalet|villa|lujo|exclusiv|piscina privada|primera línea/.test(lower) || (property.price ?? 0) >= 600_000)
+    return 'editorial_luxury';
+  return 'warm_minimal';
+}
+
+function demoSubtitle(i: number, p: PropertyData): string {
+  const fmt = new Intl.NumberFormat('es-ES');
+  const options = [
+    p.rooms !== null && p.area_m2 !== null ? `${p.rooms} hab. · ${fmt.format(p.area_m2)} m²` : null,
+    p.location,
+    p.bathrooms !== null ? `${p.bathrooms} ${p.bathrooms === 1 ? 'baño' : 'baños'}` : null,
+  ].filter((x): x is string => Boolean(x));
+  return options.length ? options[i % options.length] : '';
+}
+
 export function buildDemoPlan(propertyInfo: string, videoDuration: number): ReelPlan {
   const property = parsePropertyInfo(propertyInfo);
+  const style = STYLES[pickDemoStyle(propertyInfo, property)];
+  const clipLen = (style.clipDuration.min + style.clipDuration.max) / 2;
 
   // Se ignoran el 5% inicial y final, donde suelen estar los arranques y paradas de grabación.
   const start = videoDuration * 0.05;
   const usable = videoDuration * 0.9;
-  const count = Math.max(1, Math.min(6, Math.floor(usable / 3)));
+  // ~22 s de clips (objetivo 18–24 s) con el ritmo de la familia elegida.
+  const count = Math.max(1, Math.min(8, Math.floor(usable / clipLen), Math.floor(22 / clipLen)));
   const slot = usable / count;
-  const len = Math.min(3, slot);
+  const len = Math.min(clipLen, slot);
+  const hookVariants: HookVariant[] = ['full_centered', 'clean_reveal_side', 'quick_flash'];
   const clips = Array.from({ length: count }, (_, i) => {
     const s = start + i * slot + (slot - len) / 2;
-    return { start_sec: Math.round(s * 100) / 100, end_sec: Math.round((s + len) * 100) / 100, caption: DEMO_CAPTIONS[i] };
+    return {
+      start_sec: Math.round(s * 100) / 100,
+      end_sec: Math.round((s + len) * 100) / 100,
+      caption: DEMO_CAPTIONS[i % DEMO_CAPTIONS.length],
+      subtitle_detail: i % 2 === 1 ? demoSubtitle(i, property) : '',
+      // Sin visión no se sabe si dos clips son la misma estancia: se alterna xfade y corte.
+      transition_in: i % 3 === 2 ? 'cut' : style.defaultTransition,
+      text_layout: i > 0 && i === Math.floor(count / 2) ? 'clean_no_text' : style.layoutCycle[i % style.layoutCycle.length],
+      text_animation: style.defaultAnimation,
+    };
   });
 
+  const art = sanitizeArtDirection(
+    {
+      visual_style: style.id,
+      hook_variant: hookVariants[propertyInfo.length % hookVariants.length],
+      music_mood: style.defaultMood,
+    },
+    clips,
+  );
   const headline = [property.type, property.location ? `en ${property.location}` : null].filter(Boolean).join(' ');
   return {
     property,
     visual_highlights: [],
+    ...art,
     hook_title: headline || 'Descubre este inmueble',
-    clips,
     end_card: {
       headline: headline || 'Tu próximo hogar',
       details_line: buildDetailsLine(property),

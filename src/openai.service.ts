@@ -2,6 +2,16 @@ import OpenAI from 'openai';
 import fs from 'node:fs/promises';
 import type { ExtractedFrame, RenderPlan } from './video.service';
 import type { BrandConfig } from './brand';
+import {
+  HOOK_VARIANTS,
+  MUSIC_MOODS,
+  TEXT_ANIMATIONS,
+  TEXT_LAYOUTS,
+  TRANSITIONS,
+  VISUAL_STYLES,
+  describeStylesForPrompt,
+  sanitizeArtDirection,
+} from './styles';
 
 const MODEL = 'gpt-5.4';
 const REASONING_EFFORT = 'low' as const;
@@ -39,10 +49,10 @@ const nullable = (type: 'string' | 'number' | 'integer') => ({ type: [type, 'nul
 
 // Solo palabras clave soportadas por el modo strict (sin minItems, pattern, format...): todo campo es required
 // y additionalProperties=false en cada objeto, o la API rechaza el esquema con 400.
-const REEL_SCHEMA: Record<string, unknown> = {
+export const REEL_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
-  required: ['property', 'visual_highlights', 'hook_title', 'clips', 'end_card'],
+  required: ['property', 'visual_highlights', 'visual_style', 'hook_variant', 'music_mood', 'hook_title', 'clips', 'end_card'],
   properties: {
     property: {
       type: 'object',
@@ -59,17 +69,24 @@ const REEL_SCHEMA: Record<string, unknown> = {
       },
     },
     visual_highlights: { type: 'array', items: { type: 'string' } },
+    visual_style: { type: 'string', enum: [...VISUAL_STYLES] },
+    hook_variant: { type: 'string', enum: [...HOOK_VARIANTS] },
+    music_mood: { type: 'string', enum: [...MUSIC_MOODS] },
     hook_title: { type: 'string' },
     clips: {
       type: 'array',
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['start_sec', 'end_sec', 'caption'],
+        required: ['start_sec', 'end_sec', 'transition_in', 'text_layout', 'text_animation', 'caption', 'subtitle_detail'],
         properties: {
           start_sec: { type: 'number' },
           end_sec: { type: 'number' },
+          transition_in: { type: 'string', enum: [...TRANSITIONS] },
+          text_layout: { type: 'string', enum: [...TEXT_LAYOUTS] },
+          text_animation: { type: 'string', enum: [...TEXT_ANIMATIONS] },
           caption: { type: 'string' },
+          subtitle_detail: { type: 'string' },
         },
       },
     },
@@ -86,19 +103,34 @@ const REEL_SCHEMA: Record<string, unknown> = {
   },
 };
 
-const BASE_PROMPT = `Eres editor de vídeo y copywriter inmobiliario experto en Reels/TikTok en España.
+const BASE_PROMPT = `Eres director de arte de vídeo y copywriter inmobiliario experto en Reels/TikTok en España.
 Recibes la nota libre de un inmueble y fotogramas de un vídeo en bruto, cada uno con su timestamp en segundos.
+Decides el montaje completo; un motor FFmpeg lo ejecutará tal cual.
 
+DATOS
 1. Normaliza la nota en "property": type (piso, ático, chalet...), operation (venta, alquiler...), price (número en euros), location, area_m2, rooms, bathrooms.
    Si un dato no aparece EXPLÍCITAMENTE en la nota, devuelve null. PROHIBIDO inventar o estimar cifras.
 2. "visual_highlights": elementos reales y visibles en los fotogramas (piscina, vistas al mar, chimenea, cocina abierta, terraza...). Nada que no se vea.
-3. "clips": entre 6 y 7 clips de 2.5 a 3.5 s cada uno (total 18–24 s), con start_sec/end_sec dentro de la duración del vídeo y basados en los timestamps de los fotogramas.
-   Ordénalos narrativamente para publicidad, no cronológicamente: hook de mayor impacto (exterior, vistas, piscina o salón luminoso) -> zonas sociales -> dormitorios/extras.
-   No repitas el mismo plano ni solapes clips.
-4. Descarta estrictamente planos feos o muertos: cuartos técnicos, lavadoras, depuradoras, pintura desconchada, garajes oscuros, pasillos vacíos, paredes sin interés, planos movidos o desenfocados.
-5. "caption" de cada clip: rótulo comercial en español, máximo 6 palabras, que describa lo que se ve en ESE plano.
-6. "hook_title": titular breve y llamativo (máx. 7 palabras) para el primer clip.
-7. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.`;
+
+DIRECCIÓN DE ARTE (nivel vídeo)
+3. "visual_style": elige UNA familia según el tipo de inmueble, la operación y lo que se ve:
+${describeStylesForPrompt()}
+4. "hook_variant": cómo arrancan los 2 primeros segundos. "full_centered" (titular centrado desde el inicio), "clean_reveal_side" (plano limpio 0.5 s y el titular entra por el lateral), "quick_flash" (micro-corte rítmico al inicio; solo si el primer clip dura 2.4 s o más). Varíalo según el inmueble para que no todos los reels empiecen igual.
+5. "music_mood": "luxury_chill" (gama alta), "warm_acoustic" (familiar, cálido) o "upbeat_modern" (joven, dinámico, oportunidad).
+
+MONTAJE (nivel clip)
+6. "clips": entre 6 y 9 clips (duración total 18–24 s) con la duración por clip de la familia elegida, start_sec/end_sec dentro del vídeo y basados en los timestamps de los fotogramas. No solapes clips ni repitas el mismo plano.
+   Arco narrativo comercial obligatorio, no cronológico: Hook de impacto (exterior, vistas, piscina o salón luminoso) -> Zona social -> Zona privada (dormitorios, baños) -> Exterior/Extras -> Cierre.
+7. Descarta estrictamente planos feos o muertos: cuartos técnicos, lavadoras, depuradoras, pintura desconchada, garajes oscuros, pasillos vacíos, paredes sin interés, planos movidos o desenfocados.
+8. "transition_in" (cómo entra cada clip; el primero es siempre "cut"): usa "cut" cuando el clip muestra la MISMA estancia que el anterior desde otro ángulo, y una transición de la familia elegida (distinta de "cut") cuando cambias de estancia. Usa solo transiciones permitidas para la familia.
+9. "text_layout": "center_bold" (titular grande centrado), "lower_third_left" (rótulo abajo a la izquierda), "top_badge" (bloque en la zona superior), "clean_no_text" (sin texto).
+   - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text" en las mejores vistas o estancias amplias, para dar respiro visual y acabado cinematográfico. Nunca en el primer clip.
+   - Alterna layouts con coherencia: no repitas el mismo layout en clips seguidos.
+10. "text_animation": "fade_in", "slide_up" o "staggered" (titular y luego dato). Altérnalas con coherencia con la familia (pausadas en gama alta, ágiles en urbano).
+11. "caption": titular comercial en español, máximo 6 palabras, sobre lo que se ve en ESE plano; cadena vacía si el layout es "clean_no_text". En el primer clip el titular mostrado es "hook_title", así que su caption puede quedar vacío.
+12. "subtitle_detail": dato secundario breve y real (máx. 4 palabras), p. ej. "3 hab. · 95 m²" o "Terraza sur"; cadena vacía si no aporta o si el clip es "clean_no_text".
+13. "hook_title": titular breve y llamativo (máx. 7 palabras) para el primer clip.
+14. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.`;
 
 /** Las reglas de marca van al final del prompt para que prevalezcan sobre las genéricas de arriba. */
 export function buildSystemPrompt(brand?: BrandConfig): string {
@@ -109,7 +141,7 @@ export function buildSystemPrompt(brand?: BrandConfig): string {
   if (brand.ctaText)
     rules.push(`- "end_card.cta" debe ser EXACTAMENTE este texto, sin cambiar ni una letra: "${brand.ctaText}".`);
   if (!brand.showPrice)
-    rules.push('- PROHIBIDO mostrar el precio: NO incluyas el precio, importes, cifras en euros ni "€" en "hook_title", en ningún "caption" ni en "end_card.details_line". Sí puedes rellenar "property.price" con el dato de la nota (es solo para uso interno).');
+    rules.push('- PROHIBIDO mostrar el precio: NO incluyas el precio, importes, cifras en euros ni "€" en "hook_title", en ningún "caption" o "subtitle_detail" ni en la "end_card". Sí puedes rellenar "property.price" con el dato de la nota (es solo para uso interno).');
   return rules.length ? `${BASE_PROMPT}\n\nREGLAS DE MARCA (obligatorias, prevalecen sobre las anteriores):\n${rules.join('\n')}` : BASE_PROMPT;
 }
 
@@ -352,15 +384,23 @@ function normalizePlan(raw: unknown): ReelPlan {
     bathrooms: bathrooms === null ? null : Math.round(bathrooms),
   };
 
-  const clips = (Array.isArray(r.clips) ? r.clips : [])
+  const rawClips = (Array.isArray(r.clips) ? r.clips : [])
     .filter((c: unknown) => c && typeof c === 'object')
     .map((c: Record<string, unknown>) => ({
       start_sec: Number(c.start_sec),
       end_sec: Number(c.end_sec),
       caption: maxWords(text(c.caption, 60), 6),
+      subtitle_detail: maxWords(text(c.subtitle_detail, 40), 6),
+      transition_in: text(c.transition_in, 20),
+      text_layout: text(c.text_layout, 20),
+      text_animation: text(c.text_animation, 20),
     }))
     .filter((c: { start_sec: number; end_sec: number }) => Number.isFinite(c.start_sec) && Number.isFinite(c.end_sec))
-    .slice(0, 7);
+    .slice(0, 9);
+  const art = sanitizeArtDirection(
+    { visual_style: r.visual_style, hook_variant: r.hook_variant, music_mood: r.music_mood },
+    rawClips,
+  );
 
   const endCard = (r.end_card && typeof r.end_card === 'object' ? r.end_card : {}) as Record<string, unknown>;
   const fallbackHeadline = [property.type, property.location ? `en ${property.location}` : null].filter(Boolean).join(' ');
@@ -371,8 +411,11 @@ function normalizePlan(raw: unknown): ReelPlan {
       .map((h: unknown) => text(h, 40))
       .filter(Boolean)
       .slice(0, 8),
+    visual_style: art.visual_style,
+    hook_variant: art.hook_variant,
+    music_mood: art.music_mood,
     hook_title: text(r.hook_title, 80) || fallbackHeadline || 'Descubre este inmueble',
-    clips,
+    clips: art.clips,
     end_card: {
       headline: text(endCard.headline, 60) || fallbackHeadline || 'Tu próximo hogar',
       details_line: safeDetailsLine(text(endCard.details_line, 120), property),
@@ -424,7 +467,13 @@ export function applyBrandToPlan(plan: ReelPlan, brand?: BrandConfig): ReelPlan 
 
   if (!brand.showPrice) {
     if (mentionsPrice(result.hook_title, property.price)) result.hook_title = fallbackHook || 'Descubre este inmueble';
-    for (const clip of result.clips) if (mentionsPrice(clip.caption, property.price)) clip.caption = '';
+    for (const clip of result.clips) {
+      if (mentionsPrice(clip.caption, property.price)) clip.caption = '';
+      if (clip.subtitle_detail) {
+        const kept = clip.subtitle_detail.split('·').map((x) => x.trim()).filter((x) => x && !mentionsPrice(x, property.price));
+        clip.subtitle_detail = kept.join(' · ');
+      }
+    }
     if (mentionsPrice(result.end_card.headline, property.price)) result.end_card.headline = fallbackHook || 'Tu próximo hogar';
     const parts = result.end_card.details_line.split('·').map((s) => s.trim()).filter(Boolean);
     const kept = parts.filter((part) => !mentionsPrice(part, property.price));
