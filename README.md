@@ -14,7 +14,8 @@ Node.js 20 + Express + TypeScript (`tsx`), FFmpeg y OpenAI `gpt-5.4` en modo **B
 
 ```
 src/server.ts          API, cola de jobs en memoria y limpieza de /tmp (30 min)
-src/openai.service.ts  Llamada única a gpt-5.4 con JSON Schema estricto
+src/openai.service.ts  Llamada única a gpt-5.4 con JSON Schema estricto (fotogramas)
+src/gemini.service.ts  Análisis nativo del vídeo con Gemini (File API), misma interfaz de plan
 src/video.service.ts   ffprobe, fotogramas, render por clip, end card, montaje y música
 src/styles.ts          Catálogo de familias estéticas y saneado de la dirección de arte
 src/overlays.ts        Rótulos: layouts, animaciones, velo degradado y word-wrap
@@ -83,6 +84,28 @@ npm run studio:last   # el último reel generado, para retocar textos o clips y 
 
 Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A partir de 4 se necesita una Company License; para este caso de uso (vídeos automatizados) es el plan *Remotion for Automators*. La clave se pasa con `REMOTION_LICENSE_KEY`.
 
+## Proveedores de IA: Gemini (vídeo nativo) y OpenAI
+
+`AI_PROVIDER=gemini|openai`. Sin definir se usa `gemini` si existe `GEMINI_API_KEY`; si no, `openai`. Los dos devuelven **el mismo plan JSON**, y el validador, la marca y los motores de render no cambian.
+
+- **Gemini** (`src/gemini.service.ts`):
+  - Sube el vídeo completo con la File API (`ai.files.upload`) y espera a que el archivo pase de `PROCESSING` a `ACTIVE`, con un tiempo máximo de 180 s y error claro si queda `FAILED`.
+  - Llama a `generateContent` con `responseMimeType: application/json` y `responseSchema`. El esquema común se traduce al formato de Gemini, con `nullable` y `propertyOrdering` para que el inventario se genere antes que los clips.
+  - Borra siempre el archivo remoto en un `finally`, aunque el análisis falle.
+  - No extrae fotogramas. Gemini ve el movimiento de cámara a 2 fps en vídeos de hasta 90 s y escucha el audio del comercial.
+  - El resumen muestra el proveedor, el modelo y los tokens (`usageMetadata`: entrada, salida y razonamiento).
+- **OpenAI**: el flujo anterior (fotogramas cada 1.5 s y key BYOK en el formulario).
+- **Clave de Gemini**: es del servidor (`.env`), no BYOK. En un despliegue público, cualquiera que use la web consume tu cuota.
+- **Modelo**: `GEMINI_MODEL` es configurable. Por defecto `gemini-3.8-flash`, porque `gemini-2.5-flash` se retiró en octubre de 2026.
+
+### Reglas editoriales
+
+- **Hook**: clip 1, el plano más impactante, de 2.0 a 3.0 s.
+- **Bloques comerciales** (`block`): Zona social → Exterior / Atractivos → Cocina → Zona privada…, en el orden que mejor venda. Los clips de un bloque van seguidos.
+- **Planos secuencia** (`continuous_shot`): el paso de una estancia contigua a otra en un mismo movimiento se mantiene como un solo clip de hasta 6.5 s.
+- **Cortes limpios**: ningún clip empieza ni termina en un giro rápido, con desenfoque, enfocando al suelo o cruzando una puerta. Lo decide Gemini viendo el vídeo.
+- **Transiciones**: dentro de un bloque siempre `cut`; la transición animada de la familia solo al cambiar de bloque. Se impone en código (`sanitizeArtDirection`), no depende de que el modelo obedezca.
+
 ## Análisis: muestreo, inventario y ritmo
 
 - **Muestreo**: 1 fotograma cada 1.5 s (máximo 40, repartidos uniformemente), con `detail: "low"` y etiqueta `t=XX.Xs`.
@@ -93,6 +116,9 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
   - Se descartan los clips de menos de 1.5 s.
   - Para no pasar de 38 s se acortan y descartan primero clips standard, nunca los que cubren un atractivo.
   - Siempre hay 1–2 planos limpios y al menos uno es hero.
+  - El hook dura 2–3 s y un `continuous_shot` hasta 6.5 s.
+  - Se fusionan clips consecutivos y cronológicos con un hueco ≤ 1.2 s si el resultado dura ≤ 7 s, para evitar jump cuts. El hook no se fusiona.
+  - Un atractivo rescatado del inventario se inserta al final del bloque más cercano en el tiempo, sin partir ningún bloque, y hereda ese bloque.
 - **Estilo manual**: el selector del formulario fuerza `visual_style` en el prompt y en el plan.
 
 ## Dirección de arte modular
