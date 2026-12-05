@@ -2,28 +2,39 @@
   "name": "reels-inmobiliarios",
   "version": "1.0.0",
   "private": true,
-  "description": "Convierte vídeos inmobiliarios en bruto en Reels/TikTok 9:16 con FFmpeg y gpt-5.4 (BYOK)",
+  "description": "Convierte v\u00eddeos inmobiliarios en bruto en Reels/TikTok 9:16 con FFmpeg y gpt-5.4 (BYOK)",
   "main": "src/server.ts",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "studio": "remotion studio remotion/index.ts --port=3100",
+    "studio:last": "remotion studio remotion/index.ts --port=3100 --props=remotion/last-props.json",
+    "remotion:bundle": "remotion bundle remotion/index.ts --out-dir=build/remotion-bundle"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@remotion/bundler": "4.0.548",
+    "@remotion/renderer": "4.0.548",
+    "@remotion/transitions": "4.0.548",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "multer": "^2.0.2",
     "openai": "^7.65.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "remotion": "4.0.548",
     "tsx": "^4.20.0"
   },
   "devDependencies": {
+    "@remotion/cli": "4.0.548",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.3",
     "@types/multer": "^2.0.0",
     "@types/node": "^20.19.0",
+    "@types/react": "^19.3.3",
     "typescript": "^5.9.0"
   }
 }
