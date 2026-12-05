@@ -200,6 +200,7 @@
     .clips { margin: 10px 0 0; padding: 0; list-style: none; font-size: .85rem; }
     .clips li { display: flex; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
     .clips li span:first-child { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 96px; }
+    .clip-meta { color: var(--muted); margin-left: 4px; font-size: .75rem; }
     .usage { margin-top: 18px; font-size: .8rem; color: var(--muted); background: var(--bg); padding: 10px 12px; border-radius: 10px; }
   </style>
 </head>
@@ -518,10 +519,23 @@
         const t = document.createElement('span');
         t.textContent = `${c.start_sec.toFixed(1)}–${c.end_sec.toFixed(1)} s`;
         const cap = document.createElement('span');
-        cap.textContent = (i === 0 ? `★ ${s.hook_title} · ` : '') + (c.caption || '—');
+        const text = i === 0 ? `★ ${s.hook_title}` : c.text_layout === 'clean_no_text' ? '(plano limpio)' : c.caption || '—';
+        const detail = c.subtitle_detail ? ` · ${c.subtitle_detail}` : '';
+        const meta = !c.text_layout ? '' : i === 0 ? ` [hook ${s.art?.hook_variant ?? ''} · ${c.text_animation}]` : ` [${c.transition_in} · ${c.text_layout} · ${c.text_animation}]`;
+        cap.textContent = text + detail;
+        const small = document.createElement('small');
+        small.className = 'clip-meta';
+        small.textContent = meta;
+        cap.appendChild(small);
         li.append(t, cap);
         return li;
       });
+      if (s.art) {
+        const art = document.createElement('li');
+        art.innerHTML = '<span>Dirección</span><span></span>';
+        art.lastChild.textContent = `Estilo ${s.art.visual_style} · hook ${s.art.hook_variant} · música ${s.art.music_mood}${s.art.music ? ` (${s.art.music})` : ''}`;
+        items.unshift(art);
+      }
       const end = document.createElement('li');
       end.innerHTML = '<span>Cierre · 3 s</span><span></span>';
       end.lastChild.textContent = [s.end_card.headline, s.end_card.details_line, s.end_card.cta].filter(Boolean).join(' · ');
