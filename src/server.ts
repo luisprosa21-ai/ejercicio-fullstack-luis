@@ -23,6 +23,7 @@ import {
   type TokenUsage,
 } from './openai.service';
 import { buildDemoPlan } from './demo.service';
+import { analyzePropertyWithGemini, resolveAiProvider } from './gemini.service';
 import { loadBrandConfig, type BrandConfig } from './brand';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -57,6 +58,7 @@ interface JobSummary {
   duration: number;
   has_music: boolean;
   usage: TokenUsage;
+  ai: { provider: 'gemini' | 'openai' | 'demo'; model: string | null };
   brand: { agencyName: string; primaryColor: string; showPrice: boolean; ctaText: string | null; logo: boolean; source: string };
 }
 
@@ -107,9 +109,12 @@ function updateJob(jobId: string, patch: Partial<Job>): void {
 }
 
 /** apiKey === null significa modo demo: plan sin IA y sin extracción de fotogramas. */
+/** Cómo se analiza el vídeo: demo (sin IA), OpenAI con la key BYOK del formulario o Gemini con la del servidor. */
+type AnalysisMode = { kind: 'demo' } | { kind: 'openai'; apiKey: string } | { kind: 'gemini' };
+
 async function runPipeline(
   jobId: string,
-  apiKey: string | null,
+  analysis: AnalysisMode,
   propertyInfo: string,
   videoPath: string,
   brand: BrandConfig,
@@ -123,13 +128,25 @@ async function runPipeline(
 
     let plan: ReelPlan;
     let usage: TokenUsage;
-    if (apiKey) {
+    let ai: JobSummary['ai'] = { provider: 'demo', model: null };
+    if (analysis.kind === 'gemini') {
+      // Vídeo nativo: sin extracción de fotogramas; Gemini ve el movimiento y escucha el audio.
+      updateJob(jobId, { progress: 12, step: 'Subiendo vídeo a Gemini' });
+      let model: string;
+      ({ plan, usage, model } = await analyzePropertyWithGemini(videoPath, propertyInfo, info.duration, {
+        brand,
+        forcedStyle,
+        onStep: (step) => updateJob(jobId, { progress: step.startsWith('Analizando') ? 30 : step.startsWith('Gemini') ? 20 : 12, step }),
+      }));
+      ai = { provider: 'gemini', model };
+    } else if (analysis.kind === 'openai') {
       updateJob(jobId, { progress: 12, step: 'Extrayendo fotogramas' });
       const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
 
       updateJob(jobId, { progress: 30, step: 'Analizando con IA (gpt-5.4)' });
-      ({ plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration, brand, forcedStyle));
+      ({ plan, usage } = await analyzeProperty(analysis.apiKey, propertyInfo, frames, info.duration, brand, forcedStyle));
       await fs.rm(path.join(job.dir, 'frames'), { recursive: true, force: true });
+      ai = { provider: 'openai', model: 'gpt-5.4' };
     } else {
       updateJob(jobId, { progress: 30, step: 'Generando plan demo (sin IA)' });
       plan = applyBrandToPlan(buildDemoPlan(propertyInfo, info.duration), brand);
@@ -191,6 +208,7 @@ async function runPipeline(
         clips: result.clips,
         art: { ...result.art, engine, music: result.music, forced_style: forcedStyle },
         coverage: result.coverage,
+        ai,
         engine_warning: engineWarning,
         duration: result.duration,
         has_music: result.hasMusic,
@@ -263,7 +281,8 @@ renderAssets.get('/brand/logo', (_req, res) => {
 app.use('/render-assets', renderAssets);
 
 app.get('/api/config', (_req, res) => {
-  res.json({ demoEnabled: DEMO_ENABLED, engine: resolveEngine().engine });
+  const ai = resolveAiProvider();
+  res.json({ demoEnabled: DEMO_ENABLED, engine: resolveEngine().engine, aiProvider: ai.provider, aiModel: ai.model });
 });
 
 app.post('/api/check-key', express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
@@ -299,13 +318,17 @@ app.post(
     };
 
     const demo = DEMO_ENABLED && String(req.body?.demo ?? '') === 'true';
-    const apiKey = demo ? null : sanitizeApiKey(req.body?.apiKey);
+    const { provider, warning: providerWarning } = resolveAiProvider();
+    if (providerWarning) console.warn(`[ai] ${providerWarning}`);
+    // Con Gemini la clave es la del servidor: la key de OpenAI del formulario no se pide ni se usa.
+    const useGemini = !demo && provider === 'gemini';
+    const apiKey = demo || useGemini ? null : sanitizeApiKey(req.body?.apiKey);
     const propertyInfo = String(req.body?.propertyInfo ?? '').trim();
     const styleField = String(req.body?.visualStyle ?? 'auto');
     const forcedStyle: VisualStyleId | null = isVisualStyle(styleField) ? styleField : null;
 
     if (!req.file) return fail(400, 'NO_VIDEO', 'Adjunta un vídeo del inmueble.');
-    if (!demo && !apiKey)
+    if (!demo && !useGemini && !apiKey)
       return fail(400, 'INVALID_API_KEY', 'La API key de OpenAI no tiene un formato válido (debe empezar por "sk-").');
     if (propertyInfo.length < 10)
       return fail(400, 'INVALID_PROPERTY_INFO', 'Describe el inmueble con al menos 10 caracteres.');
@@ -328,7 +351,8 @@ app.post(
     // brand.json se lee en cada petición: editarlo entre ejecuciones cambia la marca sin reiniciar.
     const brand = loadBrandConfig();
     for (const warning of brand.warnings) console.warn(`[brand] ${warning}`);
-    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, apiKey, propertyInfo, req.file!.path, brand, forcedStyle));
+    const analysis: AnalysisMode = demo ? { kind: 'demo' } : useGemini ? { kind: 'gemini' } : { kind: 'openai', apiKey: apiKey! };
+    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, analysis, propertyInfo, req.file!.path, brand, forcedStyle));
   },
 );
 
