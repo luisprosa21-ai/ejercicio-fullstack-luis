@@ -37,7 +37,16 @@ interface JobSummary {
   visual_highlights: string[];
   hook_title: string;
   end_card: { headline: string; details_line: string; cta: string };
-  clips: Array<{ start_sec: number; end_sec: number; caption: string }>;
+  clips: Array<{
+    start_sec: number;
+    end_sec: number;
+    caption: string;
+    subtitle_detail: string;
+    transition_in: string;
+    text_layout: string;
+    text_animation: string;
+  }>;
+  art: { visual_style: string; hook_variant: string; music_mood: string; engine: string; music: string | null };
   duration: number;
   has_music: boolean;
   usage: TokenUsage;
@@ -143,6 +152,7 @@ async function runPipeline(
         hook_title: plan.hook_title,
         end_card: plan.end_card,
         clips: result.clips,
+        art: { ...result.art, music: result.music },
         duration: result.duration,
         has_music: result.hasMusic,
         usage,
