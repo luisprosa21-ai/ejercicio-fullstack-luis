@@ -19,6 +19,7 @@
       --radius: 14px;
     }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
       margin: 0;
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -225,8 +226,9 @@
           <span><b>Modo demo</b> <span class="hint">— prueba sin API key: sin IA, clips repartidos uniformemente y datos leídos de la nota</span></span>
         </label>
 
-        <label for="apiKey">OpenAI API Key <span class="hint">(se usa solo para esta petición)</span></label>
-        <div class="key-row">
+        <div class="demo-note show" id="geminiNote" hidden></div>
+        <label for="apiKey" id="apiKeyLabel">OpenAI API Key <span class="hint">(se usa solo para esta petición)</span></label>
+        <div class="key-row" id="apiKeyRow">
           <input id="apiKey" name="apiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" required />
           <button type="button" id="toggleKey">Mostrar</button>
         </div>
@@ -250,7 +252,7 @@
         <textarea id="propertyInfo" name="propertyInfo" placeholder="Ej.: Ático en venta en Marbella, 450.000 €, 110 m², 3 habitaciones, 2 baños, terraza con vistas al mar y piscina comunitaria." required></textarea>
 
         <button class="btn" type="submit" id="submit">Generar reel</button>
-        <div class="privacy">Tu API key no se guarda en el servidor, en el navegador ni en los logs.</div>
+        <div class="privacy" id="privacyNote">Tu API key no se guarda en el servidor, en el navegador ni en los logs.</div>
         <div class="alert" id="alert" role="alert"></div>
       </form>
 
@@ -301,10 +303,24 @@
     const ALLOWED = ['mp4', 'mov', 'webm'];
     let selectedFile = null;
     let pollTimer = null;
+    let aiProvider = 'openai';
 
     fetch('/api/config')
       .then((r) => r.json())
-      .then((cfg) => { if (cfg.demoEnabled) $('demoToggle').hidden = false; })
+      .then((cfg) => {
+        if (cfg.demoEnabled) $('demoToggle').hidden = false;
+        if (cfg.aiProvider === 'gemini') {
+          // Gemini usa la clave del servidor: el campo de OpenAI sobra.
+          aiProvider = 'gemini';
+          $('apiKeyLabel').hidden = true;
+          $('apiKeyRow').hidden = true;
+          $('geminiNote').hidden = false;
+          $('privacyNote').textContent = 'El vídeo se sube a Google Gemini solo para el análisis y se borra de su almacenamiento al terminar.';
+          $('geminiNote').textContent = `Análisis con Google Gemini (${cfg.aiModel}): ve el vídeo completo con su movimiento de cámara y escucha el audio del comercial. Usa la clave configurada en el servidor.`;
+          document.querySelector('[data-phase="frames"]').textContent = 'Subida y procesado del vídeo (Gemini)';
+          document.querySelector('[data-phase="ai"]').textContent = `Análisis del vídeo con Gemini`;
+        }
+      })
       .catch(() => {});
 
     $('demoMode').addEventListener('change', () => {
@@ -312,8 +328,13 @@
       $('apiKey').disabled = demo;
       $('toggleKey').disabled = demo;
       document.querySelector('.key-row').classList.toggle('disabled', demo);
-      document.querySelector('[data-phase="ai"]').textContent = demo ? 'Plan de edición demo (sin IA)' : 'Análisis con IA (gpt-5.4)';
-      document.querySelector('[data-phase="frames"]').textContent = demo ? 'Análisis del vídeo' : 'Extracción de fotogramas';
+      const gemini = aiProvider === 'gemini';
+      document.querySelector('[data-phase="ai"]').textContent = demo
+        ? 'Plan de edición demo (sin IA)'
+        : gemini ? 'Análisis del vídeo con Gemini' : 'Análisis con IA (gpt-5.4)';
+      document.querySelector('[data-phase="frames"]').textContent = demo
+        ? 'Análisis del vídeo'
+        : gemini ? 'Subida y procesado del vídeo (Gemini)' : 'Extracción de fotogramas';
       $('submit').textContent = demo ? 'Generar reel (demo)' : 'Generar reel';
     });
 
@@ -321,6 +342,10 @@
       INVALID_API_KEY: 'Revisa que la key esté completa y activa en platform.openai.com.',
       NO_CREDIT: 'Añade saldo en platform.openai.com → Billing.',
       RATE_LIMIT: 'Espera unos segundos y vuelve a intentarlo.',
+      GEMINI_KEY_INVALID: 'Revisa GEMINI_API_KEY en el .env del servidor.',
+      GEMINI_PERMISSION: 'La clave de Gemini no tiene acceso a la API (Google AI Studio → API keys).',
+      GEMINI_FILE_FAILED: 'Convierte el vídeo a MP4 (H.264) y vuelve a intentarlo.',
+      GEMINI_FILE_TIMEOUT: 'Gemini tardó demasiado procesando el vídeo; reintenta con un vídeo más corto.',
       MODEL_ACCESS: 'Tu organización de OpenAI debe tener acceso a gpt-5.4 (Settings → Limits / Projects).',
       AI_TIMEOUT: 'Comprueba la conexión y vuelve a intentarlo.',
       AI_UNAVAILABLE: 'Consulta status.openai.com y reintenta en unos minutos.',
@@ -399,12 +424,12 @@
       let apiKey = $('apiKey').value.replace(/[\u200B-\u200D\u2060\uFEFF\u00A0]/g, '').trim();
       for (let i = 0; i < 3; i++) apiKey = apiKey.replace(/^["'`]+|["'`]+$/g, '').replace(/^bearer\s+/i, '').trim();
       const propertyInfo = $('propertyInfo').value.trim();
-      if (!demo && !apiKey.startsWith('sk-')) return showError({ code: 'INVALID_API_KEY', message: 'Introduce una API key de OpenAI válida (empieza por "sk-") o activa el modo demo.' });
+      if (!demo && aiProvider !== 'gemini' && !apiKey.startsWith('sk-')) return showError({ code: 'INVALID_API_KEY', message: 'Introduce una API key de OpenAI válida (empieza por "sk-") o activa el modo demo.' });
       if (!selectedFile) return showError({ code: 'NO_VIDEO', message: 'Selecciona un vídeo del inmueble.' });
       if (propertyInfo.length < 10) return showError({ code: 'INVALID_PROPERTY_INFO', message: 'Describe el inmueble con al menos 10 caracteres.' });
 
       setBusy(true);
-      if (!demo) {
+      if (!demo && aiProvider !== 'gemini') {
         // Validación previa de la key (sin coste de tokens) para no esperar a subir un vídeo pesado y fallar después.
         $('submit').textContent = 'Validando API key…';
         try {
@@ -563,12 +588,14 @@
       $('engineNote').classList.toggle('show', Boolean(s.engine_warning));
 
       const u = s.usage;
+      const aiLabel = s.ai && s.ai.provider !== 'demo' ? `IA: ${s.ai.provider}${s.ai.model ? ` (${s.ai.model})` : ''} — ` : '';
       if (isDemo) {
         $('usage').textContent = `Duración: ${s.duration.toFixed(1)} s${s.has_music ? ' · con música' : ' · sin música'} — modo demo: 0 tokens, sin coste.`;
         return;
       }
       $('usage').textContent =
         `Duración: ${s.duration.toFixed(1)} s${s.has_music ? ' · con música' : ' · sin música'} — ` +
+        aiLabel +
         `Tokens: ${fmt.format(u.input_tokens)} entrada · ${fmt.format(u.output_tokens)} salida` +
         (u.reasoning_tokens ? ` (${fmt.format(u.reasoning_tokens)} razonamiento)` : '') +
         ` · ${fmt.format(u.total_tokens)} total` +
