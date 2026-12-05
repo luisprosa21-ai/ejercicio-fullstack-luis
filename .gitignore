@@ -8,3 +8,4 @@ tmp/
 remotion/last-props.json
 !.env.example
 build/
+*.bundle

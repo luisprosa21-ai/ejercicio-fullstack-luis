@@ -1,5 +1,5 @@
 // Debe ir primero: carga .env antes de que los servicios lean sus variables (RENDER_ENGINE, etc.).
-import './env';
+import { envFileStatus, onEnvReload } from './env';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -32,7 +32,7 @@ const TMP_ROOT = process.platform === 'win32' ? os.tmpdir() : '/tmp';
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const JOB_TTL_MS = 30 * 60 * 1000;
 // Activo por defecto; DEMO_MODE=false lo desactiva si en producción solo se quiere el flujo con IA.
-const DEMO_ENABLED = process.env.DEMO_MODE !== 'false';
+const DEMO_ENABLED = process.env.DEMO_MODE?.trim() !== 'false';
 const ALLOWED_EXT = new Set(['.mp4', '.mov', '.webm']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -282,6 +282,7 @@ app.use('/render-assets', renderAssets);
 
 app.get('/api/config', (_req, res) => {
   const ai = resolveAiProvider();
+  res.set('Cache-Control', 'no-store');
   res.json({ demoEnabled: DEMO_ENABLED, engine: resolveEngine().engine, aiProvider: ai.provider, aiModel: ai.model });
 });
 
@@ -409,8 +410,23 @@ async function cleanupOldJobs(): Promise<void> {
 
 setInterval(() => void cleanupOldJobs(), 5 * 60 * 1000).unref();
 
+/** Resumen de configuración (sin valores secretos) para ver de un vistazo qué se está usando. */
+function logConfig(when: string): void {
+  const ai = resolveAiProvider();
+  const engine = resolveEngine();
+  console.log(
+    `[config] ${when} · .env: ${envFileStatus.loaded ? 'cargado' : 'no encontrado'} · IA: ${ai.provider} (${ai.model}) · ` +
+      `GEMINI_API_KEY: ${process.env.GEMINI_API_KEY?.trim() ? 'definida' : 'no definida'} · motor: ${engine.engine} · Node ${process.version}`,
+  );
+  if (ai.warning) console.warn(`[config] ${ai.warning}`);
+  if (engine.warning) console.warn(`[config] ${engine.warning}`);
+}
+
+onEnvReload(() => logConfig('.env modificado, aplicado a los siguientes trabajos'));
+
 app.listen(PORT, () => {
   console.log(`Servidor escuchando en http://localhost:${PORT}`);
+  logConfig('arranque');
   void cleanupOldJobs();
   void checkFfmpeg().then((ok) => {
     if (!ok) console.error('⚠ No se encontró ffmpeg/ffprobe en el PATH: el procesamiento de vídeo fallará hasta instalarlo.');

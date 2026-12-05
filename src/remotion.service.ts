@@ -49,7 +49,7 @@ const MIN_REMOTION_MEMORY = 2 * 1024 ** 3;
  * Chrome y ~2 GB: si el entorno tiene menos memoria se usa FFmpeg aunque se haya pedido Remotion.
  */
 export function resolveEngine(): { engine: RenderEngine; warning: string | null } {
-  const wanted = process.env.RENDER_ENGINE === 'remotion' ? 'remotion' : 'ffmpeg';
+  const wanted = process.env.RENDER_ENGINE?.trim().toLowerCase() === 'remotion' ? 'remotion' : 'ffmpeg';
   if (wanted === 'remotion' && availableMemoryBytes() < MIN_REMOTION_MEMORY) {
     const gb = (availableMemoryBytes() / 1024 ** 3).toFixed(1);
     return { engine: 'ffmpeg', warning: `RENDER_ENGINE=remotion ignorado: solo hay ${gb} GB de RAM (mínimo 2 GB). Se usa FFmpeg.` };

@@ -42,7 +42,7 @@ const FALLBACK_FONTS = [
  * "graph": un único filter_complex con todas las entradas; mismo resultado, pero ~430 MB de pico medidos,
  * inviable en Render free (512 MB). Solo para máquinas con más memoria.
  */
-const TRANSITION_ENGINE: 'segments' | 'graph' = process.env.REEL_TRANSITIONS === 'graph' ? 'graph' : 'segments';
+const TRANSITION_ENGINE: 'segments' | 'graph' = process.env.REEL_TRANSITIONS?.trim() === 'graph' ? 'graph' : 'segments';
 
 // Render free tiene 512 MB: limitamos hilos de decodificación/codificación y usamos preset rápido.
 // Todos los segmentos comparten estos parámetros para que el concat demuxer pueda unirlos sin recodificar.

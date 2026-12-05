@@ -37,11 +37,13 @@ Requisitos: Node 20.12+ y `ffmpeg`/`ffprobe` en el PATH.
 
 ```bash
 npm install
-cp .env.example .env     # RENDER_ENGINE=remotion para el motor Remotion
+cp .env.example .env     # pon aquí tus claves (.env está en .gitignore; .env.example se sube a git)
 npm run remotion:bundle  # opcional: bundle precompilado (si no, se compila en el primer render)
 npm run dev              # http://localhost:3000
 npm run typecheck        # tsc --noEmit
 ```
+
+Al arrancar, la consola muestra la configuración activa, por ejemplo `[config] arranque · .env: cargado · IA: gemini (gemini-3.8-flash) · GEMINI_API_KEY: definida · motor: remotion`. Si editas `.env` con el servidor en marcha, se recarga solo y se aplica al siguiente trabajo; recarga la página para que el formulario lo refleje.
 
 ## Arquitectura híbrida FFmpeg + Remotion
 
