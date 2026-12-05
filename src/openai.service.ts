@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import fs from 'node:fs/promises';
 import type { ExtractedFrame, RenderPlan } from './video.service';
+import type { BrandConfig } from './brand';
 
 const MODEL = 'gpt-5.4';
 const REASONING_EFFORT = 'low' as const;
@@ -85,7 +86,7 @@ const REEL_SCHEMA: Record<string, unknown> = {
   },
 };
 
-const SYSTEM_PROMPT = `Eres editor de vídeo y copywriter inmobiliario experto en Reels/TikTok en España.
+const BASE_PROMPT = `Eres editor de vídeo y copywriter inmobiliario experto en Reels/TikTok en España.
 Recibes la nota libre de un inmueble y fotogramas de un vídeo en bruto, cada uno con su timestamp en segundos.
 
 1. Normaliza la nota en "property": type (piso, ático, chalet...), operation (venta, alquiler...), price (número en euros), location, area_m2, rooms, bathrooms.
@@ -99,10 +100,25 @@ Recibes la nota libre de un inmueble y fotogramas de un vídeo en bruto, cada un
 6. "hook_title": titular breve y llamativo (máx. 7 palabras) para el primer clip.
 7. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.`;
 
-const JSON_FALLBACK_PROMPT = `${SYSTEM_PROMPT}
+/** Las reglas de marca van al final del prompt para que prevalezcan sobre las genéricas de arriba. */
+export function buildSystemPrompt(brand?: BrandConfig): string {
+  if (!brand) return BASE_PROMPT;
+  const rules: string[] = [];
+  if (brand.agencyName)
+    rules.push(`- El reel lo publica la inmobiliaria "${brand.agencyName}": mantén un tono coherente con una marca profesional; no inventes otros nombres de agencia.`);
+  if (brand.ctaText)
+    rules.push(`- "end_card.cta" debe ser EXACTAMENTE este texto, sin cambiar ni una letra: "${brand.ctaText}".`);
+  if (!brand.showPrice)
+    rules.push('- PROHIBIDO mostrar el precio: NO incluyas el precio, importes, cifras en euros ni "€" en "hook_title", en ningún "caption" ni en "end_card.details_line". Sí puedes rellenar "property.price" con el dato de la nota (es solo para uso interno).');
+  return rules.length ? `${BASE_PROMPT}\n\nREGLAS DE MARCA (obligatorias, prevalecen sobre las anteriores):\n${rules.join('\n')}` : BASE_PROMPT;
+}
+
+function buildJsonFallbackPrompt(brand?: BrandConfig): string {
+  return `${buildSystemPrompt(brand)}
 
 Responde ÚNICAMENTE con un objeto JSON válido (sin markdown) que cumpla este JSON Schema:
 ${JSON.stringify(REEL_SCHEMA)}`;
+}
 
 /**
  * Limpia lo que suele colarse al copiar la key (espacios, saltos de línea, comillas, "Bearer ",
@@ -148,6 +164,7 @@ export async function analyzeProperty(
   propertyInfo: string,
   frames: ExtractedFrame[],
   videoDuration: number,
+  brandConfig?: BrandConfig,
 ): Promise<{ plan: ReelPlan; usage: TokenUsage }> {
   const client = createClient(apiKey, 180_000, 1);
   const intro = `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\nNota del inmueble:\n"""\n${propertyInfo}\n"""\n\nFotogramas:`;
@@ -162,17 +179,17 @@ export async function analyzeProperty(
   // hay cuentas/snapshots que rechazan reasoning o el formato json_schema en un endpoint concreto.
   // Cada 400 de compatibilidad es gratuito, así que se degrada al siguiente modo en vez de fallar.
   const strategies: Strategy[] = [
-    { name: 'responses+reasoning', run: () => callResponses(client, intro, images, true) },
-    { name: 'responses', run: () => callResponses(client, intro, images, false) },
-    { name: 'chat+json_schema', run: () => callChat(client, intro, images, 'json_schema') },
-    { name: 'chat+json_object', run: () => callChat(client, intro, images, 'json_object') },
+    { name: 'responses+reasoning', run: () => callResponses(client, intro, images, true, brandConfig) },
+    { name: 'responses', run: () => callResponses(client, intro, images, false, brandConfig) },
+    { name: 'chat+json_schema', run: () => callChat(client, intro, images, 'json_schema', brandConfig) },
+    { name: 'chat+json_object', run: () => callChat(client, intro, images, 'json_object', brandConfig) },
   ];
 
   let lastError: unknown;
   for (const [i, strategy] of strategies.entries()) {
     try {
       const { text, usage } = await strategy.run();
-      const plan = normalizePlan(parseJson(text));
+      const plan = applyBrandToPlan(normalizePlan(parseJson(text)), brandConfig);
       if (i > 0) console.warn(`[openai] plan obtenido con la estrategia de respaldo "${strategy.name}"`);
       return { plan, usage: { ...usage, strategy: strategy.name } };
     } catch (err) {
@@ -191,6 +208,7 @@ async function callResponses(
   intro: string,
   images: Array<{ label: string; url: string }>,
   withReasoning: boolean,
+  brand?: BrandConfig,
 ): Promise<RawResult> {
   const content: OpenAI.Responses.ResponseInputContent[] = [{ type: 'input_text', text: intro }];
   for (const img of images) {
@@ -200,7 +218,7 @@ async function callResponses(
 
   const response = await client.responses.create({
     model: MODEL,
-    instructions: SYSTEM_PROMPT,
+    instructions: buildSystemPrompt(brand),
     input: [{ role: 'user', content }],
     text: { format: { type: 'json_schema', name: 'reel_plan', strict: true, schema: REEL_SCHEMA } },
     ...(withReasoning ? { reasoning: { effort: REASONING_EFFORT } } : {}),
@@ -233,6 +251,7 @@ async function callChat(
   intro: string,
   images: Array<{ label: string; url: string }>,
   mode: 'json_schema' | 'json_object',
+  brand?: BrandConfig,
 ): Promise<RawResult> {
   const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{ type: 'text', text: intro }];
   for (const img of images) {
@@ -244,7 +263,7 @@ async function callChat(
   const response = await client.chat.completions.create({
     model: MODEL,
     messages: [
-      { role: 'system', content: mode === 'json_schema' ? SYSTEM_PROMPT : JSON_FALLBACK_PROMPT },
+      { role: 'system', content: mode === 'json_schema' ? buildSystemPrompt(brand) : buildJsonFallbackPrompt(brand) },
       { role: 'user', content },
     ],
     response_format:
@@ -368,16 +387,51 @@ function safeDetailsLine(line: string, p: PropertyData): string {
   return buildDetailsLine(p);
 }
 
-export function buildDetailsLine(p: PropertyData): string {
+export function buildDetailsLine(p: PropertyData, opts: { showPrice?: boolean } = {}): string {
   const fmt = new Intl.NumberFormat('es-ES');
   const parts = [
-    p.price !== null ? `${fmt.format(p.price)} €${p.operation?.toLowerCase().includes('alquiler') ? '/mes' : ''}` : null,
+    p.price !== null && opts.showPrice !== false ? `${fmt.format(p.price)} €${p.operation?.toLowerCase().includes('alquiler') ? '/mes' : ''}` : null,
     p.rooms !== null ? `${p.rooms} hab` : null,
     p.bathrooms !== null ? `${p.bathrooms} ${p.bathrooms === 1 ? 'baño' : 'baños'}` : null,
     p.area_m2 !== null ? `${fmt.format(p.area_m2)} m²` : null,
     p.location,
   ];
   return parts.filter(Boolean).join(' · ');
+}
+
+const PRICE_PATTERN =
+  /(?:\d{1,3}(?:[.\s]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:k|mil|millones?|m)?\s*(?:€|eur(?:os)?\b)(?:\s*\/\s*mes)?|€\s*\d[\d.,]*(?:\s*(?:k|mil))?/i;
+
+/** Detecta un precio escrito con "€"/euros o la cifra exacta del precio normalizado (p. ej. "350.000"). */
+function mentionsPrice(value: string, price: number | null): boolean {
+  if (PRICE_PATTERN.test(value)) return true;
+  if (price === null) return false;
+  const variants = [String(price), new Intl.NumberFormat('es-ES').format(price), new Intl.NumberFormat('en-US').format(price)];
+  if (price >= 1000 && price % 1000 === 0) variants.push(`${price / 1000}k`, `${price / 1000} mil`);
+  const normalized = value.toLowerCase();
+  return variants.some((v) => normalized.includes(v.toLowerCase()));
+}
+
+/**
+ * La marca se aplica también en código: el prompt pide no mostrar el precio y usar el CTA exacto,
+ * pero un modelo puede desobedecer y en un reel publicado eso no es aceptable.
+ */
+export function applyBrandToPlan(plan: ReelPlan, brand?: BrandConfig): ReelPlan {
+  if (!brand) return plan;
+  const { property } = plan;
+  const fallbackHook = [property.type, property.location ? `en ${property.location}` : null].filter(Boolean).join(' ');
+  const result: ReelPlan = { ...plan, clips: plan.clips.map((c) => ({ ...c })), end_card: { ...plan.end_card } };
+
+  if (!brand.showPrice) {
+    if (mentionsPrice(result.hook_title, property.price)) result.hook_title = fallbackHook || 'Descubre este inmueble';
+    for (const clip of result.clips) if (mentionsPrice(clip.caption, property.price)) clip.caption = '';
+    if (mentionsPrice(result.end_card.headline, property.price)) result.end_card.headline = fallbackHook || 'Tu próximo hogar';
+    const parts = result.end_card.details_line.split('·').map((s) => s.trim()).filter(Boolean);
+    const kept = parts.filter((part) => !mentionsPrice(part, property.price));
+    result.end_card.details_line = kept.length ? kept.join(' · ') : buildDetailsLine(property, { showPrice: false });
+  }
+  if (brand.ctaText) result.end_card.cta = brand.ctaText;
+  return result;
 }
 
 function toAppError(err: unknown): AppError {
