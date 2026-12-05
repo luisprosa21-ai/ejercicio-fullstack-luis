@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { defaultBrandConfig, type BrandConfig } from './brand';
 
 const execFileAsync = promisify(execFile);
 
@@ -33,8 +34,6 @@ const ENCODE_ARGS = [
   '-video_track_timescale', '30000',
 ];
 
-const BRAND_TURQUOISE = '0x1DB89A';
-const BRAND_YELLOW = '0xF5C200';
 
 export interface VideoInfo {
   duration: number;
@@ -140,7 +139,16 @@ export async function extractFrames(videoPath: string, outDir: string, info?: Vi
 }
 
 export function wrapText(text: string, maxChars = MAX_LINE_CHARS): string[] {
-  const clean = text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  // GLUE une palabras que no deben separarse de línea (teléfonos "600 000 000", "3 hab", "450.000 €")
+  // y evita que una línea empiece por el separador "·". Se vuelve a convertir en espacio al final.
+  const GLUE = '\u0001';
+  const clean = text
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/(\d) (?=\d{3}(?!\d))/g, `$1${GLUE}`)
+    .replace(/(\d) (?=(?:€|hab|baños?|aseos?|m²|m2|dorm))/gi, `$1${GLUE}`)
+    .replace(/ ·/g, `${GLUE}·`);
   if (!clean) return [];
   const lines: string[] = [];
   let current = '';
@@ -162,7 +170,7 @@ export function wrapText(text: string, maxChars = MAX_LINE_CHARS): string[] {
     }
   }
   if (current) lines.push(current);
-  return lines;
+  return lines.map((line) => line.split(GLUE).join(' '));
 }
 
 /** Ajusta los clips del modelo a la duración real; si no queda un plan usable, reparte el vídeo uniformemente. */
@@ -243,21 +251,31 @@ interface TextBlock {
   fontSize: number;
   color: string;
   boxColor: string;
-  centerY: number;
 }
 
-/**
- * Cada línea va en su propio .txt y su propio drawtext: textfile= evita los problemas de escape de text=,
- * expansion=none impide que '%' se interprete, y una línea por filtro permite centrarlas sin text_align
- * (no disponible en el ffmpeg 5.x de Debian bookworm).
- */
-async function buildDrawtext(block: TextBlock, jobDir: string, key: string, font: string): Promise<string[]> {
+interface BlockLayout {
+  fontSize: number;
+  pad: number;
+  step: number;
+  height: number;
+}
+
+function layoutBlock(block: TextBlock): BlockLayout {
   // drawtext no auto-ajusta: estimamos ~0.62 em por carácter para que la línea más larga quepa en ~88% del ancho.
   const longest = Math.max(...block.lines.map((l) => l.length));
   const fontSize = Math.min(block.fontSize, Math.floor((OUT_W * 0.88) / (longest * 0.62)));
   const pad = Math.round(fontSize * 0.32);
   const step = fontSize + pad * 2 + 6;
-  const top = block.centerY - (block.lines.length * step) / 2 + pad;
+  return { fontSize, pad, step, height: block.lines.length * step - 6 };
+}
+
+/**
+ * Cada línea va en su propio .txt y su propio drawtext: textfile= evita los problemas de escape de text=,
+ * expansion=none impide que '%' se interprete, y una línea por filtro permite centrarlas sin text_align
+ * (no disponible en el ffmpeg 5.x de Debian bookworm). `boxTop` es el borde superior de la primera caja.
+ */
+async function buildDrawtext(block: TextBlock, boxTop: number, jobDir: string, key: string, font: string): Promise<string[]> {
+  const { fontSize, pad, step } = layoutBlock(block);
   const filters: string[] = [];
 
   for (const [i, line] of block.lines.entries()) {
@@ -274,11 +292,15 @@ async function buildDrawtext(block: TextBlock, jobDir: string, key: string, font
         `boxcolor=${block.boxColor}`,
         `boxborderw=${pad}`,
         'x=(w-text_w)/2',
-        `y=${Math.round(top + i * step)}`,
+        `y=${Math.round(boxTop + pad + i * step)}`,
       ].join(':'),
     );
   }
   return filters;
+}
+
+function centeredTop(block: TextBlock, centerY: number): number {
+  return centerY - layoutBlock(block).height / 2;
 }
 
 function baseVideoFilter(info: VideoInfo): string {
@@ -294,50 +316,64 @@ function baseVideoFilter(info: VideoInfo): string {
   ].join(';');
 }
 
+// Logo de los clips: caja máx. 140x100 en (40,110). Se limita también el alto para que un logo vertical
+// no invada el hook; con logo, el hook arranca justo debajo (y=230) en vez de centrarse en el 18%.
+const CLIP_LOGO = { maxW: 140, maxH: 100, x: 40, y: 110 };
+const HOOK_TOP_WITH_LOGO = CLIP_LOGO.y + CLIP_LOGO.maxH + 20;
+// Logo de la end card: caja máx. 240x160 centrada en y=260 (ocupa como mucho 180–340).
+const END_LOGO = { maxW: 240, maxH: 160, centerY: 260 };
+
+interface RenderContext {
+  jobDir: string;
+  font: string;
+  brand: BrandConfig;
+  logo: string | null;
+}
+
 async function renderClip(
   videoPath: string,
   info: VideoInfo,
   clip: ClipPlan,
   index: number,
   hookTitle: string,
-  jobDir: string,
-  font: string,
+  ctx: RenderContext,
 ): Promise<string> {
-  const out = path.join(jobDir, `clip_${index}.mp4`);
+  const out = path.join(ctx.jobDir, `clip_${index}.mp4`);
   const duration = clip.end_sec - clip.start_sec;
+  const { primary, accent } = ctx.brand.ffmpeg;
 
   // Safe Zones de Reels/TikTok: el ~15% superior y ~25% inferior quedan tapados por la UI de la app,
-  // así que el rótulo va al 70% de altura y el hook al 18%.
+  // así que el rótulo va al 70% de altura y el hook en la franja superior (18%).
   const texts: string[] = [];
   const captionLines = wrapText(clip.caption);
   if (captionLines.length) {
-    texts.push(
-      ...(await buildDrawtext(
-        { lines: captionLines, fontSize: 46, color: 'white', boxColor: 'black@0.55', centerY: OUT_H * 0.7 },
-        jobDir, `caption_${index}`, font,
-      )),
-    );
+    const block: TextBlock = { lines: captionLines, fontSize: 46, color: accent, boxColor: `${primary}@0.75` };
+    texts.push(...(await buildDrawtext(block, centeredTop(block, OUT_H * 0.7), ctx.jobDir, `caption_${index}`, ctx.font)));
   }
   const hookLines = index === 0 ? wrapText(hookTitle) : [];
   if (hookLines.length) {
-    texts.push(
-      ...(await buildDrawtext(
-        { lines: hookLines, fontSize: 54, color: 'white', boxColor: `${BRAND_TURQUOISE}@0.92`, centerY: OUT_H * 0.18 },
-        jobDir, 'hook', font,
-      )),
-    );
+    const block: TextBlock = { lines: hookLines, fontSize: 54, color: accent, boxColor: `${primary}@0.9` };
+    const top = ctx.logo ? HOOK_TOP_WITH_LOGO : centeredTop(block, OUT_H * 0.18);
+    texts.push(...(await buildDrawtext(block, top, ctx.jobDir, 'hook', ctx.font)));
   }
 
-  const graph = texts.length
-    ? `${baseVideoFilter(info)};[base]${texts.join(',')}[v]`
-    : `${baseVideoFilter(info)};[base]null[v]`;
+  const parts = [baseVideoFilter(info), `[base]${texts.length ? texts.join(',') : 'null'}[txt]`];
+  if (ctx.logo) {
+    parts.push(
+      `[1:v]scale=w=${CLIP_LOGO.maxW}:h=${CLIP_LOGO.maxH}:force_original_aspect_ratio=decrease,format=rgba[logo]`,
+      `[txt][logo]overlay=x=${CLIP_LOGO.x}:y=${CLIP_LOGO.y}:format=auto[v]`,
+    );
+  } else {
+    parts.push('[txt]null[v]');
+  }
 
   await ffmpeg([
     '-threads', '2',
     '-ss', clip.start_sec.toFixed(2),
     '-t', duration.toFixed(2),
     '-i', videoPath,
-    '-filter_complex', graph,
+    ...(ctx.logo ? ['-i', ctx.logo] : []),
+    '-filter_complex', parts.join(';'),
     '-map', '[v]',
     '-an',
     ...ENCODE_ARGS,
@@ -346,31 +382,57 @@ async function renderClip(
   return out;
 }
 
-async function renderEndCard(plan: RenderPlan, jobDir: string, font: string): Promise<string> {
-  const out = path.join(jobDir, 'end_card.mp4');
+async function renderEndCard(plan: RenderPlan, ctx: RenderContext): Promise<string> {
+  const out = path.join(ctx.jobDir, 'end_card.mp4');
+  const { primary, accent } = ctx.brand.ffmpeg;
   const { headline, details_line, cta } = plan.end_card;
-  const blocks: Array<[string, TextBlock]> = [];
 
+  const stack: Array<[string, TextBlock]> = [];
   const headlineLines = wrapText(headline);
   const detailLines = wrapText(details_line);
   const ctaLines = wrapText(cta);
-  if (headlineLines.length) blocks.push(['end_headline', { lines: headlineLines, fontSize: 56, color: 'white', boxColor: 'black@0', centerY: OUT_H * 0.38 }]);
-  if (detailLines.length) blocks.push(['end_details', { lines: detailLines, fontSize: 40, color: BRAND_YELLOW, boxColor: 'black@0', centerY: OUT_H * 0.52 }]);
-  if (ctaLines.length) blocks.push(['end_cta', { lines: ctaLines, fontSize: 44, color: 'white', boxColor: `${BRAND_TURQUOISE}@1`, centerY: OUT_H * 0.66 }]);
+  if (headlineLines.length) stack.push(['end_headline', { lines: headlineLines, fontSize: 56, color: accent, boxColor: `${primary}@0` }]);
+  if (detailLines.length) stack.push(['end_details', { lines: detailLines, fontSize: 40, color: `${accent}@0.85`, boxColor: `${primary}@0` }]);
+  if (ctaLines.length) stack.push(['end_cta', { lines: ctaLines, fontSize: 44, color: primary, boxColor: `${accent}@1` }]);
 
-  const texts: string[] = [];
-  for (const [key, block] of blocks) texts.push(...(await buildDrawtext(block, jobDir, key, font)));
+  const filters: string[] = [];
+  // Zona útil: debajo del logo (o del nombre de la agencia) y por encima del 76%, fuera de la UI de la app.
+  let regionTop = OUT_H * 0.24;
+  if (ctx.logo) {
+    regionTop = END_LOGO.centerY + END_LOGO.maxH / 2 + 50;
+  } else if (ctx.brand.agencyName) {
+    const agency: TextBlock = { lines: wrapText(ctx.brand.agencyName.toUpperCase()), fontSize: 30, color: `${accent}@0.8`, boxColor: `${primary}@0` };
+    filters.push(...(await buildDrawtext(agency, centeredTop(agency, END_LOGO.centerY), ctx.jobDir, 'end_agency', ctx.font)));
+    regionTop = END_LOGO.centerY + layoutBlock(agency).height / 2 + 60;
+  }
+  const regionBottom = OUT_H * 0.76;
+  const gap = 36;
+  const totalHeight = stack.reduce((sum, [, b]) => sum + layoutBlock(b).height, 0) + gap * Math.max(0, stack.length - 1);
+  let y = Math.max(regionTop, (regionTop + regionBottom) / 2 - totalHeight / 2);
 
-  const filters = [
-    `drawbox=x=(iw-120)/2:y=${Math.round(OUT_H * 0.27)}:w=120:h=6:color=${BRAND_TURQUOISE}@1:t=fill`,
-    ...texts,
-    'fade=t=in:st=0:d=0.4',
-  ].join(',');
+  if (!ctx.logo && !ctx.brand.agencyName) {
+    filters.push(`drawbox=x=(iw-120)/2:y=${Math.round(y - 44)}:w=120:h=6:color=${accent}@0.9:t=fill`);
+  }
+  for (const [key, block] of stack) {
+    filters.push(...(await buildDrawtext(block, y, ctx.jobDir, key, ctx.font)));
+    y += layoutBlock(block).height + gap;
+  }
+
+  const textChain = filters.length ? filters.join(',') : 'null';
+  const graph = ctx.logo
+    ? [
+        `[0:v]${textChain}[bgt]`,
+        `[1:v]scale=w=${END_LOGO.maxW}:h=${END_LOGO.maxH}:force_original_aspect_ratio=decrease,format=rgba[lg]`,
+        `[bgt][lg]overlay=x=(W-w)/2:y=${END_LOGO.centerY}-h/2:format=auto,fade=t=in:st=0:d=0.4[v]`,
+      ].join(';')
+    : `[0:v]${textChain},fade=t=in:st=0:d=0.4[v]`;
 
   await ffmpeg([
     '-f', 'lavfi',
-    '-i', `color=c=0x0F1419:s=${OUT_W}x${OUT_H}:r=30:d=${END_CARD_SEC}`,
-    '-vf', filters,
+    '-i', `color=c=${primary}:s=${OUT_W}x${OUT_H}:r=30:d=${END_CARD_SEC}`,
+    ...(ctx.logo ? ['-i', ctx.logo] : []),
+    '-filter_complex', graph,
+    '-map', '[v]',
     '-t', String(END_CARD_SEC),
     ...ENCODE_ARGS,
     out,
@@ -388,27 +450,39 @@ export interface RenderResult {
   duration: number;
   clips: ClipPlan[];
   hasMusic: boolean;
+  logoUsed: boolean;
+}
+
+export interface RenderOptions {
+  info?: VideoInfo;
+  onProgress?: (done: number, total: number) => void;
+  brand?: BrandConfig;
 }
 
 export async function renderReel(
   videoPath: string,
   plan: RenderPlan,
   outDir: string,
-  info?: VideoInfo,
-  onProgress?: (done: number, total: number) => void,
+  { info, onProgress, brand = defaultBrandConfig() }: RenderOptions = {},
 ): Promise<RenderResult> {
   const videoInfo = info ?? (await probeVideo(videoPath));
-  const font = resolveFont();
+  const ctx: RenderContext = {
+    jobDir: outDir,
+    font: resolveFont(),
+    brand,
+    // Se comprueba otra vez aquí por si el archivo se borró entre la lectura de brand.json y el render.
+    logo: brand.logoPath && existsSync(brand.logoPath) ? brand.logoPath : null,
+  };
   const clips = sanitizeClips(plan.clips, videoInfo.duration);
   const total = clips.length + 1;
 
   const segments: string[] = [];
   // Secuencial a propósito: un solo ffmpeg a la vez para no superar los 512 MB.
   for (const [i, clip] of clips.entries()) {
-    segments.push(await renderClip(videoPath, videoInfo, clip, i, plan.hook_title, outDir, font));
+    segments.push(await renderClip(videoPath, videoInfo, clip, i, plan.hook_title, ctx));
     onProgress?.(i + 1, total);
   }
-  segments.push(await renderEndCard(plan, outDir, font));
+  segments.push(await renderEndCard(plan, ctx));
   onProgress?.(total, total);
 
   const listFile = path.join(outDir, 'concat.txt');
@@ -439,5 +513,5 @@ export async function renderReel(
   args.push('-movflags', '+faststart', outputPath);
   await ffmpeg(args);
 
-  return { outputPath, duration: round2(finalDuration), clips, hasMusic };
+  return { outputPath, duration: round2(finalDuration), clips, hasMusic, logoUsed: ctx.logo !== null };
 }

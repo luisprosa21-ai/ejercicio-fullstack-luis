@@ -9,6 +9,7 @@ import os from 'node:os';
 import { probeVideo, extractFrames, renderReel, checkFfmpeg } from './video.service';
 import {
   analyzeProperty,
+  applyBrandToPlan,
   checkApiKey,
   sanitizeApiKey,
   AppError,
@@ -17,6 +18,7 @@ import {
   type TokenUsage,
 } from './openai.service';
 import { buildDemoPlan } from './demo.service';
+import { loadBrandConfig, type BrandConfig } from './brand';
 
 const PORT = Number(process.env.PORT) || 3000;
 // /tmp en Linux/Render; en Windows (desarrollo local) no existe, así que se usa el temporal del sistema.
@@ -39,6 +41,7 @@ interface JobSummary {
   duration: number;
   has_music: boolean;
   usage: TokenUsage;
+  brand: { agencyName: string; primaryColor: string; showPrice: boolean; ctaText: string | null; logo: boolean; source: string };
 }
 
 interface Job {
@@ -88,7 +91,13 @@ function updateJob(jobId: string, patch: Partial<Job>): void {
 }
 
 /** apiKey === null significa modo demo: plan sin IA y sin extracción de fotogramas. */
-async function runPipeline(jobId: string, apiKey: string | null, propertyInfo: string, videoPath: string): Promise<void> {
+async function runPipeline(
+  jobId: string,
+  apiKey: string | null,
+  propertyInfo: string,
+  videoPath: string,
+  brand: BrandConfig,
+): Promise<void> {
   const job = jobs.get(jobId);
   if (!job) return;
   try {
@@ -102,20 +111,24 @@ async function runPipeline(jobId: string, apiKey: string | null, propertyInfo: s
       const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
 
       updateJob(jobId, { progress: 30, step: 'Analizando con IA (gpt-5.4)' });
-      ({ plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration));
+      ({ plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration, brand));
       await fs.rm(path.join(job.dir, 'frames'), { recursive: true, force: true });
     } else {
       updateJob(jobId, { progress: 30, step: 'Generando plan demo (sin IA)' });
-      plan = buildDemoPlan(propertyInfo, info.duration);
+      plan = applyBrandToPlan(buildDemoPlan(propertyInfo, info.duration), brand);
       usage = { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, total_tokens: 0, strategy: 'demo' };
     }
 
     updateJob(jobId, { progress: 50, step: 'Renderizando clips' });
-    const result = await renderReel(videoPath, plan, job.dir, info, (done, total) => {
-      updateJob(jobId, {
-        progress: 50 + Math.round((done / total) * 42),
-        step: done < total ? `Renderizando clip ${done + 1} de ${total - 1}` : 'Montaje final y música',
-      });
+    const result = await renderReel(videoPath, plan, job.dir, {
+      info,
+      brand,
+      onProgress: (done, total) => {
+        updateJob(jobId, {
+          progress: 50 + Math.round((done / total) * 42),
+          step: done < total ? `Renderizando clip ${done + 1} de ${total - 1}` : 'Montaje final y música',
+        });
+      },
     });
 
     updateJob(jobId, {
@@ -133,6 +146,14 @@ async function runPipeline(jobId: string, apiKey: string | null, propertyInfo: s
         duration: result.duration,
         has_music: result.hasMusic,
         usage,
+        brand: {
+          agencyName: brand.agencyName,
+          primaryColor: brand.primaryColor,
+          showPrice: brand.showPrice,
+          ctaText: brand.ctaText,
+          logo: result.logoUsed,
+          source: brand.source,
+        },
       },
     });
     console.log(`[job ${jobId}] completado (${result.duration}s, ${usage.total_tokens} tokens)`);
@@ -216,7 +237,10 @@ app.post(
     });
     res.status(202).json({ jobId });
 
-    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, apiKey, propertyInfo, req.file!.path));
+    // brand.json se lee en cada petición: editarlo entre ejecuciones cambia la marca sin reiniciar.
+    const brand = loadBrandConfig();
+    for (const warning of brand.warnings) console.warn(`[brand] ${warning}`);
+    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, apiKey, propertyInfo, req.file!.path, brand));
   },
 );
 
