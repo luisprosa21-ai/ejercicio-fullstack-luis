@@ -2,7 +2,7 @@
   "name": "reels-inmobiliarios",
   "version": "1.0.0",
   "private": true,
-  "description": "Convierte v\u00eddeos inmobiliarios en bruto en Reels/TikTok 9:16 con FFmpeg y gpt-5.4 (BYOK)",
+  "description": "Convierte vídeos inmobiliarios en bruto en Reels/TikTok 9:16 con FFmpeg y gpt-5.4 (BYOK)",
   "main": "src/server.ts",
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -16,6 +16,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "@remotion/bundler": "4.0.548",
     "@remotion/renderer": "4.0.548",
     "@remotion/transitions": "4.0.548",
