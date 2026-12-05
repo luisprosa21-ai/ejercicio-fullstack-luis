@@ -126,6 +126,22 @@ export interface RemotionRenderResult {
   art: { visual_style: string; hook_variant: string; music_mood: string; engine: 'remotion'; template: TemplateId };
 }
 
+/**
+ * REMOTION_CONCURRENCY acotada a lo que la máquina aguanta: Remotion rechaza valores por encima del número
+ * de núcleos (y entonces el trabajo caería a FFmpeg), y cada pestaña extra de Chrome a 1080x1920 suma
+ * ~400 MB sobre los ~1.4 GB medidos con una sola.
+ */
+export function effectiveConcurrency(): number {
+  const wanted = Math.max(1, Math.floor(Number(process.env.REMOTION_CONCURRENCY?.trim()) || 1));
+  const byCpu = Math.max(1, os.cpus().length);
+  const byMemory = Math.max(1, Math.floor((availableMemoryBytes() - 1.4 * 1024 ** 3) / (0.4 * 1024 ** 3)) + 1);
+  const value = Math.min(wanted, byCpu, byMemory);
+  if (value < wanted) {
+    console.warn(`[remotion] REMOTION_CONCURRENCY=${wanted} reducido a ${value} (núcleos: ${byCpu}, memoria permite: ${byMemory}).`);
+  }
+  return value;
+}
+
 let bundlePromise: Promise<string> | null = null;
 export const PREBUILT_BUNDLE_DIR = process.env.REMOTION_BUNDLE_DIR || path.join(PROJECT_ROOT, 'build', 'remotion-bundle');
 
@@ -218,7 +234,7 @@ export async function renderReelWithRemotion(
     browserExecutable,
     // Memoria acotada (pico medido 2.2 GB -> 1.4 GB sin perder velocidad): una pestaña de Chrome,
     // sin codificación en paralelo y caché de fotogramas pequeña.
-    concurrency: Number(process.env.REMOTION_CONCURRENCY) || 1,
+    concurrency: effectiveConcurrency(),
     disallowParallelEncoding: true,
     offthreadVideoCacheSizeInBytes: 64 * 1024 * 1024,
     offthreadVideoThreads: 1,

@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { probeVideo, extractFrames, renderReel, checkFfmpeg, ASSETS_DIR } from './video.service';
-import { renderReelWithRemotion, resolveEngine, type RenderEngine } from './remotion.service';
+import { effectiveConcurrency, renderReelWithRemotion, resolveEngine, type RenderEngine } from './remotion.service';
 import { isVisualStyle, type VisualStyleId } from './styles';
 import type { CoverageReport } from './clips';
 import {
@@ -103,9 +103,17 @@ const upload = multer({
 // Un único pipeline a la vez: dos FFmpeg en paralelo no caben en 512 MB de RAM.
 let pipelineQueue: Promise<void> = Promise.resolve();
 
+/** Quita el contador " · 12 s" para registrar en consola solo los cambios de fase, no cada segundo. */
+const stepKind = (step: string) => step.replace(/ · \d+ s$/, '').replace(/ \d+%$/, '');
+
 function updateJob(jobId: string, patch: Partial<Job>): void {
   const job = jobs.get(jobId);
-  if (job) Object.assign(job, patch);
+  if (!job) return;
+  if (patch.step && stepKind(patch.step) !== stepKind(job.step)) {
+    const time = new Date().toLocaleTimeString('es-ES', { hour12: false });
+    console.log(`[job ${jobId.slice(0, 8)}] ${time} ${patch.progress ?? job.progress}% · ${stepKind(patch.step)}`);
+  }
+  Object.assign(job, patch);
 }
 
 /** apiKey === null significa modo demo: plan sin IA y sin extracción de fotogramas. */
@@ -131,12 +139,12 @@ async function runPipeline(
     let ai: JobSummary['ai'] = { provider: 'demo', model: null };
     if (analysis.kind === 'gemini') {
       // Vídeo nativo: sin extracción de fotogramas; Gemini ve el movimiento y escucha el audio.
-      updateJob(jobId, { progress: 12, step: 'Subiendo vídeo a Gemini' });
       let model: string;
       ({ plan, usage, model } = await analyzePropertyWithGemini(videoPath, propertyInfo, info.duration, {
         brand,
         forcedStyle,
-        onStep: (step) => updateJob(jobId, { progress: step.startsWith('Analizando') ? 30 : step.startsWith('Gemini') ? 20 : 12, step }),
+        // Tramo 12–48 %: subida y procesado hasta 30 % (fase "vídeo"), análisis de 30 a 48 % (fase "IA").
+        onStep: (step, fraction) => updateJob(jobId, { progress: Math.round(12 + fraction * 36), step }),
       }));
       ai = { provider: 'gemini', model };
     } else if (analysis.kind === 'openai') {
@@ -416,7 +424,8 @@ function logConfig(when: string): void {
   const engine = resolveEngine();
   console.log(
     `[config] ${when} · .env: ${envFileStatus.loaded ? 'cargado' : 'no encontrado'} · IA: ${ai.provider} (${ai.model}) · ` +
-      `GEMINI_API_KEY: ${process.env.GEMINI_API_KEY?.trim() ? 'definida' : 'no definida'} · motor: ${engine.engine} · Node ${process.version}`,
+      `GEMINI_API_KEY: ${process.env.GEMINI_API_KEY?.trim() ? 'definida' : 'no definida'} · ` +
+      `motor: ${engine.engine}${engine.engine === 'remotion' ? ` (concurrencia ${effectiveConcurrency()})` : ''} · Node ${process.version}`,
   );
   if (ai.warning) console.warn(`[config] ${ai.warning}`);
   if (engine.warning) console.warn(`[config] ${engine.warning}`);
@@ -424,11 +433,25 @@ function logConfig(when: string): void {
 
 onEnvReload(() => logConfig('.env modificado, aplicado a los siguientes trabajos'));
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Servidor escuchando en http://localhost:${PORT}`);
   logConfig('arranque');
   void cleanupOldJobs();
   void checkFfmpeg().then((ok) => {
     if (!ok) console.error('⚠ No se encontró ffmpeg/ffprobe en el PATH: el procesamiento de vídeo fallará hasta instalarlo.');
   });
+});
+
+// En Windows, cortar con Ctrl+C a veces deja vivo el servidor anterior: el nuevo no puede abrir el puerto
+// y el navegador sigue hablando con el viejo (con su código y su configuración antiguos).
+server.on('error', (err: NodeJS.ErrnoException) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(
+      `\n[config] El puerto ${PORT} ya está en uso: probablemente sigue abierto un servidor anterior.\n` +
+        `  Windows:  netstat -ano | findstr :${PORT}   y después   taskkill /PID <pid> /F\n` +
+        `  Linux/macOS:  lsof -i :${PORT}   y después   kill <pid>\n`,
+    );
+    process.exit(1);
+  }
+  throw err;
 });

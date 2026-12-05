@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { statSync } from 'node:fs';
 import { ApiError, GoogleGenAI, Type, type Schema, type File as GeminiFile } from '@google/genai';
 import type { BrandConfig } from './brand';
 import type { VisualStyleId } from './styles';
@@ -100,10 +101,11 @@ function videoFps(duration: number): number {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitUntilActive(ai: GoogleGenAI, file: GeminiFile): Promise<GeminiFile> {
+async function waitUntilActive(ai: GoogleGenAI, file: GeminiFile, onPoll?: (state: string) => void): Promise<GeminiFile> {
   const deadline = Date.now() + FILE_TIMEOUT_MS;
   let current = file;
   while (current.state !== 'ACTIVE') {
+    onPoll?.(String(current.state ?? 'PROCESSING'));
     if (current.state === 'FAILED') {
       throw new AppError('GEMINI_FILE_FAILED', 'Gemini no pudo procesar el vídeo. Prueba con otro archivo o conviértelo a MP4 (H.264).');
     }
@@ -119,7 +121,23 @@ async function waitUntilActive(ai: GoogleGenAI, file: GeminiFile): Promise<Gemin
 export interface GeminiOptions {
   brand?: BrandConfig;
   forcedStyle?: VisualStyleId | null;
-  onStep?: (step: string) => void;
+  /** `fraction` (0–1) avanza dentro de la fase de Gemini para que la barra nunca parezca congelada. */
+  onStep?: (step: string, fraction: number) => void;
+}
+
+/**
+ * Subida, procesado y análisis pueden tardar minutos sin dar progreso: un "ticker" informa cada 2 s
+ * del tiempo transcurrido y hace avanzar la fracción de forma asintótica dentro de su tramo.
+ */
+function startTicker(label: () => string, from: number, to: number, onStep?: GeminiOptions['onStep'], tau = 40) {
+  const t0 = Date.now();
+  const tick = () => {
+    const secs = (Date.now() - t0) / 1000;
+    onStep?.(`${label()} · ${Math.round(secs)} s`, from + (to - from) * (1 - Math.exp(-secs / tau)));
+  };
+  tick();
+  const timer = setInterval(tick, 2000);
+  return () => clearInterval(timer);
 }
 
 export async function analyzePropertyWithGemini(
@@ -138,14 +156,20 @@ export async function analyzePropertyWithGemini(
 
   let uploaded: GeminiFile | null = null;
   let phase: 'file' | 'generate' = 'file';
+  let stopTicker = () => {};
   try {
-    onStep?.('Subiendo vídeo a Gemini');
+    const mb = (statSync(videoPath).size / 1024 / 1024).toFixed(1);
+    stopTicker = startTicker(() => `Subiendo vídeo a Gemini (${mb} MB)`, 0, 0.25, onStep, 30);
     uploaded = await ai.files.upload({ file: videoPath, config: { mimeType, displayName: path.basename(path.dirname(videoPath)) } });
-    onStep?.('Gemini está procesando el vídeo');
-    const active = await waitUntilActive(ai, uploaded);
+    stopTicker();
 
-    onStep?.(`Analizando el vídeo con Gemini (${model})`);
+    let state = 'PROCESSING';
+    stopTicker = startTicker(() => `Gemini está procesando el vídeo (${state})`, 0.25, 0.5, onStep, 30);
+    const active = await waitUntilActive(ai, uploaded, (s) => (state = s));
+    stopTicker();
+
     phase = 'generate';
+    stopTicker = startTicker(() => `Analizando el vídeo con Gemini (${model})`, 0.5, 1, onStep, 45);
     const response = await ai.models.generateContent({
       model,
       contents: [
@@ -165,6 +189,7 @@ export async function analyzePropertyWithGemini(
       },
     });
 
+    stopTicker();
     const blocked = response.promptFeedback?.blockReason;
     if (blocked) throw new AppError('AI_REFUSAL', `Gemini bloqueó la petición (${blocked}).`);
     const text = response.text;
@@ -188,6 +213,7 @@ export async function analyzePropertyWithGemini(
   } catch (err) {
     throw toGeminiError(err, model, phase);
   } finally {
+    stopTicker();
     // Siempre se borra el vídeo remoto (aunque falle el análisis) para no acumular archivos en la cuenta.
     if (uploaded?.name) {
       await ai.files.delete({ name: uploaded.name }).catch((e: Error) => console.warn(`[gemini] no se pudo borrar ${uploaded?.name}: ${e.message}`));
