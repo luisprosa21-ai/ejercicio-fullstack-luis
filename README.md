@@ -17,8 +17,10 @@ src/server.ts          API, cola de jobs en memoria y limpieza de /tmp (30 min)
 src/openai.service.ts  Llamada única a gpt-5.4 con JSON Schema estricto
 src/video.service.ts   ffprobe, extracción de fotogramas, render, concat y música
 src/demo.service.ts    Plan de edición sin IA para el modo demo
+src/brand.ts           Lectura y validación de brand.json (Brand Kit)
+brand.json             Marca activa (ver brand.example.json)
 public/index.html      Interfaz (HTML + CSS + JS sin dependencias)
-assets/                music.mp3 y font.ttf (no versionados aquí: añádelos)
+assets/                music.mp3, font.ttf y brands/ (logos de cada inmobiliaria)
 ```
 
 ## Ejecución local
@@ -30,6 +32,32 @@ npm install
 npm run dev          # http://localhost:3000
 npm run typecheck    # tsc --noEmit
 ```
+
+## Brand Kit (`brand.json`)
+
+Cada inmobiliaria piloto se configura con un `brand.json` en la raíz (plantilla: `brand.example.json`):
+
+```json
+{
+  "agencyName": "Inmobiliaria Ejemplo",
+  "primaryColor": "#1A365D",
+  "accentColor": "#FFFFFF",
+  "logoPath": "assets/brands/logo.png",
+  "ctaText": "Escríbenos para agendar tu visita",
+  "showPrice": true
+}
+```
+
+- Se lee **en cada petición**: para cambiar de inmobiliaria basta con editar el archivo, sin reiniciar.
+- **Campos**:
+  - `primaryColor`: color de las cajas de rótulos (con transparencia) y fondo de la end card.
+  - `accentColor`: color del texto y de la caja del CTA.
+  - `logoPath`: PNG con transparencia (también JPG/WebP), ruta relativa a la raíz o absoluta. Si existe, va como marca de agua en (40,110), con un máximo de 140×100 px, y centrado en la end card, con un máximo de 240×160 px. Con logo, el hook y el bloque de texto se desplazan para no solaparse nunca con él.
+  - `ctaText`: CTA exacto de la end card.
+  - `showPrice: false`: el precio no aparece en el hook, los rótulos ni la end card. Se le indica a la IA y además se filtra en código.
+- **Valores por defecto seguros**: si falta el archivo, un campo o el JSON es inválido, se usa gris oscuro `#1A1A1A`, texto blanco, sin logo, CTA generado por la IA y `showPrice: true`. Los avisos salen en el log del servidor con el prefijo `[brand]`.
+- Si `accentColor` apenas contrasta con `primaryColor`, el texto pasa a blanco o casi negro para que siga siendo legible.
+- El resumen del job (`summary.brand`) indica qué marca y logo se aplicaron.
 
 ## Modo demo
 
