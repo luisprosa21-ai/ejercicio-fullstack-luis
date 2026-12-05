@@ -1,3 +1,5 @@
+// Debe ir primero: carga .env antes de que los servicios lean sus variables (RENDER_ENGINE, etc.).
+import './env';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -6,7 +8,10 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
-import { probeVideo, extractFrames, renderReel, checkFfmpeg } from './video.service';
+import { probeVideo, extractFrames, renderReel, checkFfmpeg, ASSETS_DIR } from './video.service';
+import { renderReelWithRemotion, resolveEngine, type RenderEngine } from './remotion.service';
+import { isVisualStyle, type VisualStyleId } from './styles';
+import type { CoverageReport } from './clips';
 import {
   analyzeProperty,
   applyBrandToPlan,
@@ -46,7 +51,9 @@ interface JobSummary {
     text_layout: string;
     text_animation: string;
   }>;
-  art: { visual_style: string; hook_variant: string; music_mood: string; engine: string; music: string | null };
+  art: { visual_style: string; hook_variant: string; music_mood: string; engine: string; music: string | null; forced_style: string | null };
+  coverage: CoverageReport[];
+  engine_warning: string | null;
   duration: number;
   has_music: boolean;
   usage: TokenUsage;
@@ -106,6 +113,7 @@ async function runPipeline(
   propertyInfo: string,
   videoPath: string,
   brand: BrandConfig,
+  forcedStyle: VisualStyleId | null,
 ): Promise<void> {
   const job = jobs.get(jobId);
   if (!job) return;
@@ -120,25 +128,54 @@ async function runPipeline(
       const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
 
       updateJob(jobId, { progress: 30, step: 'Analizando con IA (gpt-5.4)' });
-      ({ plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration, brand));
+      ({ plan, usage } = await analyzeProperty(apiKey, propertyInfo, frames, info.duration, brand, forcedStyle));
       await fs.rm(path.join(job.dir, 'frames'), { recursive: true, force: true });
     } else {
       updateJob(jobId, { progress: 30, step: 'Generando plan demo (sin IA)' });
       plan = applyBrandToPlan(buildDemoPlan(propertyInfo, info.duration), brand);
+      if (forcedStyle) plan.visual_style = forcedStyle;
       usage = { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, total_tokens: 0, strategy: 'demo' };
     }
 
-    updateJob(jobId, { progress: 50, step: 'Renderizando clips' });
-    const result = await renderReel(videoPath, plan, job.dir, {
-      info,
-      brand,
-      onProgress: (done, total) => {
-        updateJob(jobId, {
-          progress: 50 + Math.round((done / total) * 42),
-          step: done < total ? `Renderizando clip ${done + 1} de ${total - 1}` : 'Montaje final y música',
+    const { engine: wanted, warning } = resolveEngine();
+    if (warning) console.warn(`[job ${jobId}] ${warning}`);
+    let engineWarning = warning;
+    let engine: RenderEngine = wanted;
+
+    const renderWithFfmpeg = () => {
+      updateJob(jobId, { progress: 50, step: 'Renderizando clips (FFmpeg)' });
+      return renderReel(videoPath, plan, job.dir, {
+        info,
+        brand,
+        onProgress: (done, total) => {
+          updateJob(jobId, {
+            progress: 50 + Math.round((done / total) * 42),
+            step: done < total ? `Renderizando clip ${done + 1} de ${total - 1}` : 'Montaje final y música',
+          });
+        },
+      });
+    };
+
+    let result: Awaited<ReturnType<typeof renderReel>> | Awaited<ReturnType<typeof renderReelWithRemotion>>;
+    if (engine === 'remotion') {
+      try {
+        updateJob(jobId, { progress: 50, step: 'Preparando clips (FFmpeg)' });
+        result = await renderReelWithRemotion(videoPath, plan, jobId, job.dir, {
+          brand,
+          port: PORT,
+          info,
+          onProgress: (fraction, step) => updateJob(jobId, { progress: 50 + Math.round(fraction * 45), step }),
         });
-      },
-    });
+      } catch (err) {
+        // Remotion depende de Chrome y de memoria: si falla, el usuario recibe igualmente su reel con FFmpeg.
+        engineWarning = `Remotion falló (${(err as Error).message.slice(0, 160)}); se usó FFmpeg.`;
+        console.warn(`[job ${jobId}] ${engineWarning}`);
+        engine = 'ffmpeg';
+        result = await renderWithFfmpeg();
+      }
+    } else {
+      result = await renderWithFfmpeg();
+    }
 
     updateJob(jobId, {
       status: 'done',
@@ -152,7 +189,9 @@ async function runPipeline(
         hook_title: plan.hook_title,
         end_card: plan.end_card,
         clips: result.clips,
-        art: { ...result.art, music: result.music },
+        art: { ...result.art, engine, music: result.music, forced_style: forcedStyle },
+        coverage: result.coverage,
+        engine_warning: engineWarning,
         duration: result.duration,
         has_music: result.hasMusic,
         usage,
@@ -166,7 +205,7 @@ async function runPipeline(
         },
       },
     });
-    console.log(`[job ${jobId}] completado (${result.duration}s, ${usage.total_tokens} tokens)`);
+    console.log(`[job ${jobId}] completado con ${engine} (${result.duration}s, ${usage.total_tokens} tokens)`);
   } catch (err) {
     const error =
       err instanceof AppError
@@ -186,8 +225,45 @@ app.get('/healthz', (_req, res) => {
   res.json({ ok: true });
 });
 
+// Assets para el Chrome de Remotion y para Studio: solo desde la propia máquina, nunca desde fuera.
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const STATIC_ASSET_EXT = new Set(['.mp3', '.ttf', '.otf', '.woff', '.woff2', '.png', '.jpg', '.jpeg', '.webp']);
+const renderAssets = express.Router();
+renderAssets.use((req, res, next) => {
+  if (LOOPBACK.has(req.socket.remoteAddress ?? '')) return next();
+  res.status(403).end();
+});
+renderAssets.get('/job/:jobId/:file', (req, res) => {
+  const { jobId, file } = req.params;
+  const full = path.join(TMP_ROOT, jobId, file);
+  if (!UUID_RE.test(jobId) || !/^rclip_\d+\.mp4$/.test(file) || !existsSync(full)) {
+    res.status(404).end();
+    return;
+  }
+  res.sendFile(full);
+});
+renderAssets.get('/static/*rel', (req, res) => {
+  const segments = (req.params as unknown as { rel: string[] }).rel;
+  const full = path.resolve(ASSETS_DIR, ...segments);
+  const inside = full.startsWith(ASSETS_DIR + path.sep);
+  if (!inside || !STATIC_ASSET_EXT.has(path.extname(full).toLowerCase()) || !existsSync(full)) {
+    res.status(404).end();
+    return;
+  }
+  res.sendFile(full);
+});
+renderAssets.get('/brand/logo', (_req, res) => {
+  const { logoPath } = loadBrandConfig();
+  if (!logoPath) {
+    res.status(404).end();
+    return;
+  }
+  res.sendFile(logoPath);
+});
+app.use('/render-assets', renderAssets);
+
 app.get('/api/config', (_req, res) => {
-  res.json({ demoEnabled: DEMO_ENABLED });
+  res.json({ demoEnabled: DEMO_ENABLED, engine: resolveEngine().engine });
 });
 
 app.post('/api/check-key', express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
@@ -225,6 +301,8 @@ app.post(
     const demo = DEMO_ENABLED && String(req.body?.demo ?? '') === 'true';
     const apiKey = demo ? null : sanitizeApiKey(req.body?.apiKey);
     const propertyInfo = String(req.body?.propertyInfo ?? '').trim();
+    const styleField = String(req.body?.visualStyle ?? 'auto');
+    const forcedStyle: VisualStyleId | null = isVisualStyle(styleField) ? styleField : null;
 
     if (!req.file) return fail(400, 'NO_VIDEO', 'Adjunta un vídeo del inmueble.');
     if (!demo && !apiKey)
@@ -250,7 +328,7 @@ app.post(
     // brand.json se lee en cada petición: editarlo entre ejecuciones cambia la marca sin reiniciar.
     const brand = loadBrandConfig();
     for (const warning of brand.warnings) console.warn(`[brand] ${warning}`);
-    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, apiKey, propertyInfo, req.file!.path, brand));
+    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, apiKey, propertyInfo, req.file!.path, brand, forcedStyle));
   },
 );
 
