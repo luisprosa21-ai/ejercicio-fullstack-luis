@@ -20,6 +20,10 @@ src/styles.ts          Catálogo de familias estéticas y saneado de la direcci�
 src/overlays.ts        Rótulos: layouts, animaciones, velo degradado y word-wrap
 src/transitions.ts     Línea de tiempo exacta de cortes y xfade
 src/demo.service.ts    Plan de edición sin IA para el modo demo
+src/clips.ts           Validador determinista de clips (importancia, solapes, inventario) y muestreo
+src/remotion.service.ts Pipeline híbrido: preprocesado FFmpeg + composición y render con Remotion
+src/env.ts             Carga de .env (RENDER_ENGINE, etc.) sin dependencias
+remotion/              Proyecto Remotion: Root, tipos, línea de tiempo y plantillas
 src/brand.ts           Lectura y validación de brand.json (Brand Kit)
 brand.json             Marca activa (ver brand.example.json)
 public/index.html      Interfaz (HTML + CSS + JS sin dependencias)
@@ -28,13 +32,68 @@ assets/                music.mp3, font.ttf y brands/ (logos de cada inmobiliaria
 
 ## Ejecución local
 
-Requisitos: Node 20+ y `ffmpeg`/`ffprobe` en el PATH.
+Requisitos: Node 20.12+ y `ffmpeg`/`ffprobe` en el PATH.
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000
-npm run typecheck    # tsc --noEmit
+cp .env.example .env     # RENDER_ENGINE=remotion para el motor Remotion
+npm run remotion:bundle  # opcional: bundle precompilado (si no, se compila en el primer render)
+npm run dev              # http://localhost:3000
+npm run typecheck        # tsc --noEmit
 ```
+
+## Arquitectura híbrida FFmpeg + Remotion
+
+`RENDER_ENGINE` (en `.env` o en el entorno) elige el motor de composición. Sin definir se usa `ffmpeg`.
+
+| | `remotion` | `ffmpeg` |
+| --- | --- | --- |
+| Resolución | 1080×1920 | 720×1280 |
+| Composición | React + `TransitionSeries` (3 plantillas animadas) | filtros FFmpeg (4 familias) |
+| RAM medida (pico) | ~1.4 GB render (+ Node) | ~215 MB |
+| Dónde | local, servidor ≥ 2 GB | Render free (512 MB) |
+
+- **Fase FFmpeg**: cada clip validado se recorta a 1080×1920 y 30 fps, sin audio, con orientación EXIF corregida y etalonaje ligero (`eq=contrast=1.05:brightness=0.02:saturation=1.08,unsharp=5:5:0.4:5:5:0.0`).
+- **Servido local**: el propio servidor expone los clips, la música, las fuentes y el logo en `/render-assets`, solo a peticiones desde la máquina (403 desde fuera). Se usa HTTP en vez de `file://` para que las rutas funcionen igual en Windows y Linux.
+- **Fase Remotion**:
+  - Se guarda `remotion/last-props.json`.
+  - `bundle()` (o el bundle precompilado de `build/remotion-bundle`) → `selectComposition()` → `renderMedia()`, con H.264, `yuv420p` y `bt709`.
+  - Para que quepa en memoria: una pestaña de Chrome, sin codificación en paralelo y caché de vídeo de 64 MB. El pico medido bajó de 2.2 GB a 1.4 GB sin perder velocidad.
+- **Red de seguridad**:
+  - Con menos de 2 GB de RAM disponibles, `RENDER_ENGINE=remotion` se ignora y se usa FFmpeg.
+  - Si Remotion falla (falta Chrome, memoria…), el trabajo se rehace con FFmpeg.
+  - El resumen indica el motor usado y el aviso.
+- **Plantillas** (`remotion/templates/`):
+  - `editorial_luxury`: fade de 12 fotogramas, zoom 1.00→1.04 y texto revelado con máscara abajo a la izquierda.
+  - `urban_dynamic`: slide desde la derecha de 8 fotogramas, titular con spring, píldora en `accentColor` y barra de progreso en `primaryColor`.
+  - `warm_minimal`: fade o wipe de 10 fotogramas y tercio inferior con barra vertical animada y dato escalonado.
+  - `bold_showcase` usa la plantilla urban.
+  - Todas llevan logo con `opacity: 0.9`, end card animada de 90 fotogramas y música con fades de 0.5 s y 1.2 s.
+
+### Remotion Studio
+
+```bash
+npm run studio        # props de ejemplo (clips de relleno) en http://localhost:3100
+npm run studio:last   # el último reel generado, para retocar textos o clips y exportar desde Studio
+```
+
+`studio:last` lee los clips del servidor de la app, así que el servidor debe estar arrancado y el trabajo debe tener menos de 30 minutos.
+
+### Licencia de Remotion
+
+Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A partir de 4 se necesita una Company License; para este caso de uso (vídeos automatizados) es el plan *Remotion for Automators*. La clave se pasa con `REMOTION_LICENSE_KEY`.
+
+## Análisis: muestreo, inventario y ritmo
+
+- **Muestreo**: 1 fotograma cada 1.5 s (máximo 40, repartidos uniformemente), con `detail: "low"` y etiqueta `t=XX.Xs`.
+- **Inventario** (`value_inventory`): gpt-5.4 lista primero cada atractivo con su timestamp. Si ningún clip lo cubre, el validador añade uno alrededor de ese instante; el resumen indica cuáles estaban cubiertos, cuáles se añadieron y cuáles faltan.
+- **Ritmo** (`importance`): `hero` dura 3.5–5 s y `standard` 2–3 s, con un total de 25–38 s.
+- **Validador** (`src/clips.ts`):
+  - Ningún solape supera 0.3 s ni se repite un intervalo.
+  - Se descartan los clips de menos de 1.5 s.
+  - Para no pasar de 38 s se acortan y descartan primero clips standard, nunca los que cubren un atractivo.
+  - Siempre hay 1–2 planos limpios y al menos uno es hero.
+- **Estilo manual**: el selector del formulario fuerza `visual_style` en el prompt y en el plan.
 
 ## Dirección de arte modular
 
@@ -118,8 +177,10 @@ Activa el interruptor **Modo demo** en la interfaz para probar la app sin API ke
 ## Despliegue en Render
 
 1. Añade `assets/music.mp3` y `assets/font.ttf` al repositorio.
-2. New → Web Service → Docker, plan Free. No necesita variables de entorno (Render inyecta `PORT`).
-3. Health check opcional: `/healthz`.
+2. New → Web Service → Docker. Render inyecta `PORT`. Health check opcional: `/healthz`.
+   - **Plan Free (512 MB)**: sin build args. La imagen no lleva Chrome y usa el motor FFmpeg.
+   - **Plan ≥ 2 GB con Remotion**: build arg `WITH_REMOTION=true`. Instala las librerías de Chrome, descarga Chrome Headless Shell, fija `RENDER_ENGINE=remotion` y sube el heap de Node a 1 GB.
+3. El bundle de Remotion se precompila siempre en la build (etapa `remotion-bundle`).
 
 ## Decisiones clave
 
@@ -137,9 +198,9 @@ Activa el interruptor **Modo demo** en la interfaz para probar la app sin API ke
 
 | Método | Ruta | Respuesta |
 | --- | --- | --- |
-| GET | `/api/config` | `{ demoEnabled }` |
+| GET | `/api/config` | `{ demoEnabled, engine }` |
 | POST | `/api/check-key` (JSON: `apiKey`) | `{ ok: true }` o `{ error }` |
-| POST | `/api/process` (multipart: `apiKey` o `demo=true`, `propertyInfo`, `video`) | `202 { jobId }` |
+| POST | `/api/process` (multipart: `apiKey` o `demo=true`, `propertyInfo`, `video`, `visualStyle` opcional) | `202 { jobId }` |
 | GET | `/api/status/:jobId` | `{ status, progress, step, videoUrl, summary, error }` |
 | GET | `/api/video/:jobId[?download]` | `video/mp4` |
 
