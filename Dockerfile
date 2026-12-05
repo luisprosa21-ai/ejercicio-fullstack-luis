@@ -10,7 +10,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-COPY tsconfig.json ./
+COPY tsconfig.json brand*.json ./
 COPY src ./src
 COPY public ./public
 COPY assets ./assets

@@ -1,0 +1,8 @@
+{
+  "agencyName": "Inmobiliaria Ejemplo",
+  "primaryColor": "#1A365D",
+  "accentColor": "#FFFFFF",
+  "logoPath": "assets/brands/logo.png",
+  "ctaText": "Escríbenos para agendar tu visita",
+  "showPrice": true
+}
