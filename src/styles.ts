@@ -1,0 +1,238 @@
+/**
+ * Catálogo cerrado de familias estéticas. gpt-5.4 elige familia y decisiones por clip; este módulo
+ * garantiza que cualquier elección inválida o incoherente se reemplaza por un valor seguro de la familia,
+ * de modo que el render con FFmpeg sea siempre determinista.
+ */
+
+export const VISUAL_STYLES = ['editorial_luxury', 'urban_dynamic', 'warm_minimal', 'bold_showcase'] as const;
+export const TRANSITIONS = ['cut', 'fade', 'dissolve', 'smoothleft', 'slideleft', 'fadewhite', 'wipeleft'] as const;
+export const TEXT_LAYOUTS = ['center_bold', 'lower_third_left', 'top_badge', 'clean_no_text'] as const;
+export const TEXT_ANIMATIONS = ['fade_in', 'slide_up', 'staggered'] as const;
+export const HOOK_VARIANTS = ['full_centered', 'clean_reveal_side', 'quick_flash'] as const;
+export const MUSIC_MOODS = ['luxury_chill', 'warm_acoustic', 'upbeat_modern'] as const;
+
+export type VisualStyleId = (typeof VISUAL_STYLES)[number];
+export type Transition = (typeof TRANSITIONS)[number];
+export type XfadeTransition = Exclude<Transition, 'cut'>;
+export type TextLayout = (typeof TEXT_LAYOUTS)[number];
+export type TextAnimation = (typeof TEXT_ANIMATIONS)[number];
+export type HookVariant = (typeof HOOK_VARIANTS)[number];
+export type MusicMood = (typeof MUSIC_MOODS)[number];
+
+export interface VisualStyle {
+  id: VisualStyleId;
+  /** Descripción para el prompt de gpt-5.4. */
+  brief: string;
+  clipDuration: { min: number; max: number };
+  grade: string;
+  transitions: readonly Transition[];
+  /** Transición que sustituye a una inválida cuando hay cambio de estancia. */
+  defaultTransition: XfadeTransition;
+  /** Transición hacia la end card. */
+  endTransition: XfadeTransition;
+  xfadeDuration: number;
+  defaultAnimation: TextAnimation;
+  defaultMood: MusicMood;
+  /** Rotación de layouts usada para corregir repeticiones y en el modo demo. */
+  layoutCycle: readonly Exclude<TextLayout, 'clean_no_text'>[];
+  /** Fuentes candidatas relativas a assets/ (la primera que exista); siempre acaban en font.ttf. */
+  fonts: { title: readonly string[]; body: readonly string[] };
+  uppercaseTitles: boolean;
+  /** warm_minimal: línea vertical fina de acento junto a los bloques de texto. */
+  accentLine: boolean;
+}
+
+const UNSHARP = 'unsharp=5:5:0.45:5:5:0.0';
+
+export const STYLES: Record<VisualStyleId, VisualStyle> = {
+  editorial_luxury: {
+    id: 'editorial_luxury',
+    brief: 'Chalets, áticos y gama alta. Ritmo pausado, etalonaje cálido y elegante, tipografía editorial.',
+    clipDuration: { min: 3.2, max: 4.5 },
+    grade: 'eq=contrast=1.05:brightness=0.01:saturation=1.06',
+    transitions: ['cut', 'fade', 'dissolve'],
+    defaultTransition: 'dissolve',
+    endTransition: 'fade',
+    xfadeDuration: 0.4,
+    defaultAnimation: 'fade_in',
+    defaultMood: 'luxury_chill',
+    layoutCycle: ['center_bold', 'lower_third_left', 'top_badge'],
+    fonts: { title: ['fonts/editorial.ttf', 'font.ttf'], body: ['fonts/regular.ttf', 'font.ttf'] },
+    uppercaseTitles: false,
+    accentLine: false,
+  },
+  urban_dynamic: {
+    id: 'urban_dynamic',
+    brief: 'Alquileres y pisos para público joven. Ritmo ágil, color vivo, titulares Bold en mayúsculas.',
+    clipDuration: { min: 1.8, max: 2.4 },
+    grade: 'eq=contrast=1.08:brightness=0.02:saturation=1.14',
+    transitions: ['cut', 'smoothleft', 'slideleft'],
+    defaultTransition: 'smoothleft',
+    endTransition: 'slideleft',
+    xfadeDuration: 0.2,
+    defaultAnimation: 'slide_up',
+    defaultMood: 'upbeat_modern',
+    layoutCycle: ['lower_third_left', 'top_badge', 'center_bold'],
+    fonts: { title: ['fonts/bold.ttf', 'font.ttf'], body: ['fonts/regular.ttf', 'font.ttf'] },
+    uppercaseTitles: true,
+    accentLine: false,
+  },
+  warm_minimal: {
+    id: 'warm_minimal',
+    brief: 'Viviendas familiares y luminosas. Ritmo equilibrado, imagen luminosa y limpia, línea vertical de acento.',
+    clipDuration: { min: 2.5, max: 3.3 },
+    grade: 'eq=contrast=1.04:brightness=0.03:saturation=1.08',
+    transitions: ['cut', 'dissolve', 'fadewhite'],
+    defaultTransition: 'dissolve',
+    endTransition: 'fadewhite',
+    xfadeDuration: 0.3,
+    defaultAnimation: 'fade_in',
+    defaultMood: 'warm_acoustic',
+    layoutCycle: ['lower_third_left', 'center_bold', 'top_badge'],
+    fonts: { title: ['fonts/regular.ttf', 'font.ttf'], body: ['fonts/regular.ttf', 'font.ttf'] },
+    uppercaseTitles: false,
+    accentLine: true,
+  },
+  bold_showcase: {
+    id: 'bold_showcase',
+    brief: 'Oportunidades, reformas e inversión. Ritmo directo, imagen nítida, mensajes contundentes.',
+    clipDuration: { min: 2.0, max: 2.6 },
+    grade: 'eq=contrast=1.07:brightness=0.02:saturation=1.10',
+    transitions: ['cut', 'wipeleft', 'fade'],
+    defaultTransition: 'wipeleft',
+    endTransition: 'fade',
+    xfadeDuration: 0.25,
+    defaultAnimation: 'staggered',
+    defaultMood: 'upbeat_modern',
+    layoutCycle: ['center_bold', 'top_badge', 'lower_third_left'],
+    fonts: { title: ['fonts/bold.ttf', 'font.ttf'], body: ['fonts/regular.ttf', 'font.ttf'] },
+    uppercaseTitles: true,
+    accentLine: false,
+  },
+};
+
+export const DEFAULT_STYLE: VisualStyleId = 'warm_minimal';
+
+export function getStyle(id: unknown): VisualStyle {
+  return STYLES[isVisualStyle(id) ? id : DEFAULT_STYLE];
+}
+
+/** Filtro de preprocesado común de la familia: etalonaje + nitidez. */
+export function gradeFilter(style: VisualStyle): string {
+  return `${style.grade},${UNSHARP}`;
+}
+
+const includes = <T extends string>(list: readonly T[], value: unknown): value is T =>
+  typeof value === 'string' && (list as readonly string[]).includes(value);
+
+export const isVisualStyle = (v: unknown): v is VisualStyleId => includes(VISUAL_STYLES, v);
+export const isHookVariant = (v: unknown): v is HookVariant => includes(HOOK_VARIANTS, v);
+export const isMusicMood = (v: unknown): v is MusicMood => includes(MUSIC_MOODS, v);
+export const isTextLayout = (v: unknown): v is TextLayout => includes(TEXT_LAYOUTS, v);
+export const isTextAnimation = (v: unknown): v is TextAnimation => includes(TEXT_ANIMATIONS, v);
+
+/** Transición de entrada válida para la familia. El primer clip siempre entra en corte. */
+export function sanitizeTransition(style: VisualStyle, value: unknown, index: number): Transition {
+  if (index === 0) return 'cut';
+  return includes(style.transitions, value) ? value : style.defaultTransition;
+}
+
+export interface ArtClip {
+  start_sec: number;
+  end_sec: number;
+  caption: string;
+  subtitle_detail?: string;
+  transition_in?: Transition | string;
+  text_layout?: TextLayout | string;
+  text_animation?: TextAnimation | string;
+}
+
+export interface ArtDirection {
+  visual_style?: VisualStyleId | string;
+  hook_variant?: HookVariant | string;
+  music_mood?: MusicMood | string;
+}
+
+export interface SanitizedClip {
+  start_sec: number;
+  end_sec: number;
+  caption: string;
+  subtitle_detail: string;
+  transition_in: Transition;
+  text_layout: TextLayout;
+  text_animation: TextAnimation;
+}
+
+export interface SanitizedArt {
+  visual_style: VisualStyleId;
+  hook_variant: HookVariant;
+  music_mood: MusicMood;
+  clips: SanitizedClip[];
+}
+
+/**
+ * Normaliza la dirección de arte completa:
+ * - familia, hook y música válidos (o los de la familia por defecto);
+ * - transiciones dentro de la familia y primer clip en corte;
+ * - el primer clip nunca es "clean_no_text" (lleva el hook);
+ * - entre 1 y 2 clips "clean_no_text" cuando hay 3 o más clips (respiro visual);
+ * - nunca 3 clips seguidos con el mismo layout;
+ * - sin texto en los clips limpios.
+ */
+export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): SanitizedArt {
+  const style = getStyle(art.visual_style);
+  const out: SanitizedClip[] = clips.map((clip, i) => ({
+    start_sec: clip.start_sec,
+    end_sec: clip.end_sec,
+    caption: clip.caption ?? '',
+    subtitle_detail: (clip.subtitle_detail ?? '').trim(),
+    transition_in: sanitizeTransition(style, clip.transition_in, i),
+    text_layout: isTextLayout(clip.text_layout) ? clip.text_layout : style.layoutCycle[i % style.layoutCycle.length],
+    text_animation: isTextAnimation(clip.text_animation) ? clip.text_animation : style.defaultAnimation,
+  }));
+
+  if (out[0]?.text_layout === 'clean_no_text') out[0].text_layout = 'center_bold';
+
+  if (out.length >= 3) {
+    const cleanIdx = out.map((c, i) => (c.text_layout === 'clean_no_text' ? i : -1)).filter((i) => i > 0);
+    if (cleanIdx.length === 0) {
+      // Sin plano limpio: se usa el clip más largo (suele ser la mejor vista), excluyendo el hook.
+      let best = 1;
+      for (let i = 2; i < out.length; i++) {
+        if (out[i].end_sec - out[i].start_sec > out[best].end_sec - out[best].start_sec) best = i;
+      }
+      out[best].text_layout = 'clean_no_text';
+    } else if (cleanIdx.length > 2) {
+      for (const i of cleanIdx.slice(2)) out[i].text_layout = style.layoutCycle[i % style.layoutCycle.length];
+    }
+  }
+
+  for (let i = 2; i < out.length; i++) {
+    const layout = out[i].text_layout;
+    if (layout !== 'clean_no_text' && layout === out[i - 1].text_layout && layout === out[i - 2].text_layout) {
+      out[i].text_layout = style.layoutCycle.find((l) => l !== layout) ?? 'center_bold';
+    }
+  }
+
+  for (const clip of out) {
+    if (clip.text_layout === 'clean_no_text') {
+      clip.caption = '';
+      clip.subtitle_detail = '';
+    }
+  }
+
+  return {
+    visual_style: style.id,
+    hook_variant: isHookVariant(art.hook_variant) ? art.hook_variant : 'full_centered',
+    music_mood: isMusicMood(art.music_mood) ? art.music_mood : style.defaultMood,
+    clips: out,
+  };
+}
+
+/** Texto del catálogo para el prompt, generado desde la misma fuente que usa el render. */
+export function describeStylesForPrompt(): string {
+  return VISUAL_STYLES.map((id) => {
+    const s = STYLES[id];
+    return `- "${id}": ${s.brief} Clips de ${s.clipDuration.min}–${s.clipDuration.max} s. Transiciones permitidas: ${s.transitions.map((t) => `"${t}"`).join(', ')}.`;
+  }).join('\n');
+}
