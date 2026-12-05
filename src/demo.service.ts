@@ -89,26 +89,35 @@ function demoSubtitle(i: number, p: PropertyData): string {
 export function buildDemoPlan(propertyInfo: string, videoDuration: number): ReelPlan {
   const property = parsePropertyInfo(propertyInfo);
   const style = STYLES[pickDemoStyle(propertyInfo, property)];
-  const clipLen = (style.clipDuration.min + style.clipDuration.max) / 2;
 
-  // Se ignoran el 5% inicial y final, donde suelen estar los arranques y paradas de grabación.
+  // Patrón hero/standard hasta ~28 s (objetivo 25–38 s), repartido uniformemente por el vídeo
+  // ignorando el 5% inicial y final, donde suelen estar los arranques y paradas de grabación.
+  const pattern: Array<'hero' | 'standard'> = ['hero', 'standard', 'standard', 'hero', 'standard', 'standard', 'hero', 'standard', 'standard', 'hero'];
+  const lengthOf = (imp: 'hero' | 'standard') => (imp === 'hero' ? 4.2 : 2.5);
   const start = videoDuration * 0.05;
   const usable = videoDuration * 0.9;
-  // ~22 s de clips (objetivo 18–24 s) con el ritmo de la familia elegida.
-  const count = Math.max(1, Math.min(8, Math.floor(usable / clipLen), Math.floor(22 / clipLen)));
-  const slot = usable / count;
-  const len = Math.min(clipLen, slot);
+  const chosen: Array<'hero' | 'standard'> = [];
+  let planned = 0;
+  for (const imp of pattern) {
+    if (planned + lengthOf(imp) > Math.min(28, usable)) break;
+    chosen.push(imp);
+    planned += lengthOf(imp);
+  }
+  if (!chosen.length) chosen.push('standard');
+  const slot = usable / chosen.length;
   const hookVariants: HookVariant[] = ['full_centered', 'clean_reveal_side', 'quick_flash'];
-  const clips = Array.from({ length: count }, (_, i) => {
+  const clips = chosen.map((importance, i) => {
+    const len = Math.min(lengthOf(importance), slot);
     const s = start + i * slot + (slot - len) / 2;
     return {
       start_sec: Math.round(s * 100) / 100,
       end_sec: Math.round((s + len) * 100) / 100,
+      importance,
       caption: DEMO_CAPTIONS[i % DEMO_CAPTIONS.length],
       subtitle_detail: i % 2 === 1 ? demoSubtitle(i, property) : '',
       // Sin visión no se sabe si dos clips son la misma estancia: se alterna xfade y corte.
       transition_in: i % 3 === 2 ? 'cut' : style.defaultTransition,
-      text_layout: i > 0 && i === Math.floor(count / 2) ? 'clean_no_text' : style.layoutCycle[i % style.layoutCycle.length],
+      text_layout: style.layoutCycle[i % style.layoutCycle.length],
       text_animation: style.defaultAnimation,
     };
   });

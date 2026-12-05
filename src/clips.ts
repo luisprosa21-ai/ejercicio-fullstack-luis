@@ -1,0 +1,183 @@
+/**
+ * Validador determinista de clips: lo que devuelva gpt-5.4 (o el modo demo) se convierte aquí en una
+ * lista de intervalos sin solapes relevantes, con la duración que marca su importancia y que cubre
+ * todos los atractivos del inventario. Funciones puras: se prueban sin FFmpeg.
+ */
+
+export type Importance = 'hero' | 'standard';
+
+export const IMPORTANCE_DURATION: Record<Importance, { min: number; max: number }> = {
+  hero: { min: 3.5, max: 5.0 },
+  standard: { min: 2.0, max: 3.0 },
+};
+
+export const TOTAL_DURATION = { min: 25, max: 38 };
+export const MAX_OVERLAP_SEC = 0.3;
+export const MIN_CLIP_SEC = 1.5;
+export const MAX_CLIPS = 12;
+
+export interface ClipLike {
+  start_sec: number;
+  end_sec: number;
+  caption: string;
+  importance?: Importance | string;
+}
+
+export interface InventoryItem {
+  item: string;
+  timestamp_sec: number;
+  hero: boolean;
+}
+
+export interface CoverageReport {
+  item: string;
+  timestamp_sec: number;
+  status: 'covered' | 'added' | 'missing';
+}
+
+export function importanceOf(clip: { importance?: unknown }): Importance {
+  return clip.importance === 'hero' ? 'hero' : 'standard';
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const len = (c: { start_sec: number; end_sec: number }) => c.end_sec - c.start_sec;
+const overlap = (a: ClipLike, b: ClipLike) => Math.min(a.end_sec, b.end_sec) - Math.max(a.start_sec, b.start_sec);
+
+/** Ajusta la duración al rango de su importancia, desplazando el inicio si choca con el final del vídeo. */
+function fitLength<T extends ClipLike>(clip: T, duration: number): T {
+  const range = IMPORTANCE_DURATION[importanceOf(clip)];
+  let { start_sec: start, end_sec: end } = clip;
+  const target = Math.min(Math.max(end - start, range.min), range.max);
+  end = start + target;
+  if (end > duration) {
+    end = duration;
+    start = Math.max(0, end - target);
+  }
+  return { ...clip, start_sec: round2(start), end_sec: round2(end) };
+}
+
+/**
+ * Recorta `candidate` para que no se solape más de 0.3 s con ningún clip aceptado.
+ * Devuelve null si tras recortar queda por debajo de 1.5 s (o repite el mismo intervalo).
+ */
+function trimAgainst<T extends ClipLike>(candidate: T, accepted: ClipLike[]): T | null {
+  let clip = { ...candidate };
+  for (let pass = 0; pass < accepted.length + 1; pass++) {
+    const clash = accepted.find((a) => overlap(a, clip) > MAX_OVERLAP_SEC);
+    if (!clash) break;
+    const startsBefore = clip.start_sec < clash.start_sec;
+    clip = startsBefore
+      ? { ...clip, end_sec: round2(clash.start_sec + MAX_OVERLAP_SEC) }
+      : { ...clip, start_sec: round2(clash.end_sec - MAX_OVERLAP_SEC) };
+    if (len(clip) < MIN_CLIP_SEC) return null;
+  }
+  if (accepted.some((a) => overlap(a, clip) > MAX_OVERLAP_SEC)) return null;
+  return len(clip) >= MIN_CLIP_SEC ? clip : null;
+}
+
+function covers(clip: ClipLike, t: number): boolean {
+  return t >= clip.start_sec && t <= clip.end_sec;
+}
+
+export interface SanitizeOptions {
+  inventory?: InventoryItem[];
+  /** Plantilla para clips añadidos por cobertura de inventario. */
+  makeClip?: (item: InventoryItem) => Partial<ClipLike>;
+}
+
+export interface SanitizeResult<T extends ClipLike> {
+  clips: T[];
+  coverage: CoverageReport[];
+  totalSec: number;
+}
+
+export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, options: SanitizeOptions = {}): SanitizeResult<T> {
+  const accepted: T[] = [];
+
+  // 1) Normalizar, ajustar duración por importancia y eliminar solapes > 0.3 s.
+  for (const raw of input) {
+    let start = Number(raw.start_sec);
+    let end = Number(raw.end_sec);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    if (end < start) [start, end] = [end, start];
+    if (start >= duration - MIN_CLIP_SEC / 2) continue; // apunta fuera del vídeo: mejor descartar que repetir el final
+    start = Math.min(Math.max(0, start), duration);
+    end = Math.min(Math.max(0, end), duration);
+    const fitted = fitLength({ ...raw, importance: importanceOf(raw), start_sec: start, end_sec: end }, duration);
+    const trimmed = trimAgainst(fitted, accepted);
+    if (trimmed && accepted.length < MAX_CLIPS) accepted.push(trimmed);
+  }
+
+  // 2) Cobertura del inventario: cada atractivo debe aparecer en algún clip.
+  const coverage: CoverageReport[] = [];
+  for (const item of options.inventory ?? []) {
+    const t = Number(item.timestamp_sec);
+    if (!Number.isFinite(t) || t < 0 || t > duration) continue;
+    if (accepted.some((c) => covers(c, t))) {
+      coverage.push({ item: item.item, timestamp_sec: t, status: 'covered' });
+      continue;
+    }
+    const importance: Importance = item.hero ? 'hero' : 'standard';
+    const target = IMPORTANCE_DURATION[importance].min + 0.5;
+    const draft = fitLength(
+      { caption: '', ...options.makeClip?.(item), importance, start_sec: Math.max(0, t - target / 2), end_sec: t + target / 2 } as unknown as T,
+      duration,
+    );
+    const added = trimAgainst(draft, accepted);
+    if (added && covers(added, t)) {
+      // Atractivo hero justo después del hook; el resto, antes del cierre.
+      accepted.splice(importance === 'hero' ? Math.min(1, accepted.length) : accepted.length, 0, added);
+      coverage.push({ item: item.item, timestamp_sec: t, status: 'added' });
+    } else {
+      coverage.push({ item: item.item, timestamp_sec: t, status: 'missing' });
+    }
+  }
+
+  // 3) Duración total ≤ 38 s: primero se acortan los standard, luego los hero, y por último se
+  //    descartan clips standard que no cubran ningún atractivo del inventario.
+  const protectedTimes = coverage.filter((c) => c.status !== 'missing').map((c) => c.timestamp_sec);
+  const total = () => accepted.reduce((s, c) => s + len(c), 0);
+  for (const importance of ['standard', 'hero'] as const) {
+    const floor = IMPORTANCE_DURATION[importance].min;
+    for (let i = accepted.length - 1; i >= 0 && total() > TOTAL_DURATION.max; i--) {
+      const c = accepted[i];
+      if (importanceOf(c) !== importance) continue;
+      const excess = total() - TOTAL_DURATION.max;
+      const shrink = Math.min(excess, len(c) - floor);
+      if (shrink > 0) {
+        // Se recorta por el lado que no contiene un atractivo protegido.
+        const keepsEnd = protectedTimes.some((t) => covers(c, t) && t > c.start_sec + len(c) / 2);
+        accepted[i] = keepsEnd ? { ...c, start_sec: round2(c.start_sec + shrink) } : { ...c, end_sec: round2(c.end_sec - shrink) };
+      }
+    }
+  }
+  for (let i = accepted.length - 1; i > 0 && total() > TOTAL_DURATION.max; i--) {
+    const c = accepted[i];
+    if (importanceOf(c) === 'standard' && !protectedTimes.some((t) => covers(c, t))) accepted.splice(i, 1);
+  }
+
+  // 4) Red de seguridad: con menos de 3 clips válidos se reparte el vídeo uniformemente.
+  const clips = accepted.length >= 3 || (duration < 8 && accepted.length >= 1) ? accepted : fallbackClips(input, duration);
+  return { clips, coverage, totalSec: round2(clips.reduce((s, c) => s + len(c), 0)) };
+}
+
+function fallbackClips<T extends ClipLike>(original: T[], duration: number): T[] {
+  const pattern: Importance[] = ['hero', 'standard', 'standard', 'hero', 'standard', 'standard', 'hero', 'standard'];
+  const target = 3;
+  const count = Math.max(1, Math.min(pattern.length, Math.floor(duration / target)));
+  const slot = duration / count;
+  return Array.from({ length: count }, (_, i) => {
+    const importance = pattern[i];
+    const l = Math.min(slot, IMPORTANCE_DURATION[importance].max, Math.max(IMPORTANCE_DURATION[importance].min, slot * 0.8));
+    const start = i * slot + (slot - l) / 2;
+    return { ...(original[i] ?? { caption: '' }), importance, start_sec: round2(start), end_sec: round2(start + l) } as T;
+  });
+}
+
+/** Fotogramas a analizar: 1 cada 1.5 s (centrado en su ventana) con techo de 40 repartidos uniformemente. */
+export function frameTimestamps(duration: number, intervalSec = 1.5, maxFrames = 40): number[] {
+  const natural = Math.floor(duration / intervalSec);
+  if (natural <= 0) return [round2(duration / 2)];
+  if (natural <= maxFrames) return Array.from({ length: natural }, (_, i) => round2(i * intervalSec + intervalSec / 2));
+  return Array.from({ length: maxFrames }, (_, i) => round2((duration * (i + 0.5)) / maxFrames));
+}

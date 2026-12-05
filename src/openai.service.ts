@@ -4,6 +4,7 @@ import type { ExtractedFrame, RenderPlan } from './video.service';
 import type { BrandConfig } from './brand';
 import {
   HOOK_VARIANTS,
+  type VisualStyleId,
   MUSIC_MOODS,
   TEXT_ANIMATIONS,
   TEXT_LAYOUTS,
@@ -52,7 +53,7 @@ const nullable = (type: 'string' | 'number' | 'integer') => ({ type: [type, 'nul
 export const REEL_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
-  required: ['property', 'visual_highlights', 'visual_style', 'hook_variant', 'music_mood', 'hook_title', 'clips', 'end_card'],
+  required: ['property', 'visual_highlights', 'value_inventory', 'visual_style', 'hook_variant', 'music_mood', 'hook_title', 'clips', 'end_card'],
   properties: {
     property: {
       type: 'object',
@@ -69,6 +70,20 @@ export const REEL_SCHEMA: Record<string, unknown> = {
       },
     },
     visual_highlights: { type: 'array', items: { type: 'string' } },
+    // Va antes de "clips" a propósito: el modelo genera en orden y así inventaría antes de montar.
+    value_inventory: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['item', 'timestamp_sec', 'hero'],
+        properties: {
+          item: { type: 'string' },
+          timestamp_sec: { type: 'number' },
+          hero: { type: 'boolean' },
+        },
+      },
+    },
     visual_style: { type: 'string', enum: [...VISUAL_STYLES] },
     hook_variant: { type: 'string', enum: [...HOOK_VARIANTS] },
     music_mood: { type: 'string', enum: [...MUSIC_MOODS] },
@@ -78,10 +93,11 @@ export const REEL_SCHEMA: Record<string, unknown> = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['start_sec', 'end_sec', 'transition_in', 'text_layout', 'text_animation', 'caption', 'subtitle_detail'],
+        required: ['start_sec', 'end_sec', 'importance', 'transition_in', 'text_layout', 'text_animation', 'caption', 'subtitle_detail'],
         properties: {
           start_sec: { type: 'number' },
           end_sec: { type: 'number' },
+          importance: { type: 'string', enum: ['hero', 'standard'] },
           transition_in: { type: 'string', enum: [...TRANSITIONS] },
           text_layout: { type: 'string', enum: [...TEXT_LAYOUTS] },
           text_animation: { type: 'string', enum: [...TEXT_ANIMATIONS] },
@@ -111,6 +127,7 @@ DATOS
 1. Normaliza la nota en "property": type (piso, ático, chalet...), operation (venta, alquiler...), price (número en euros), location, area_m2, rooms, bathrooms.
    Si un dato no aparece EXPLÍCITAMENTE en la nota, devuelve null. PROHIBIDO inventar o estimar cifras.
 2. "visual_highlights": elementos reales y visibles en los fotogramas (piscina, vistas al mar, chimenea, cocina abierta, terraza...). Nada que no se vea.
+2b. "value_inventory" (HAZLO ANTES DE MONTAR): recorre TODOS los fotogramas e inventaría cada elemento de alto valor visible (piscina, barbacoa, terraza, chimenea, vistas, salón luminoso, cocina equipada, jardín, fachada...). Para cada uno: "item", el "timestamp_sec" del fotograma donde mejor se ve y "hero": true si es un atractivo principal (salón principal, piscina, barbacoa, vistas, fachada). NINGÚN elemento del inventario puede quedar fuera del guion: cada uno debe aparecer en al menos un clip.
 
 DIRECCIÓN DE ARTE (nivel vídeo)
 3. "visual_style": elige UNA familia según el tipo de inmueble, la operación y lo que se ve:
@@ -119,12 +136,13 @@ ${describeStylesForPrompt()}
 5. "music_mood": "luxury_chill" (gama alta), "warm_acoustic" (familiar, cálido) o "upbeat_modern" (joven, dinámico, oportunidad).
 
 MONTAJE (nivel clip)
-6. "clips": entre 6 y 9 clips (duración total 18–24 s) con la duración por clip de la familia elegida, start_sec/end_sec dentro del vídeo y basados en los timestamps de los fotogramas. No solapes clips ni repitas el mismo plano.
+6. "clips": duración total entre 25 y 38 s. start_sec/end_sec dentro del vídeo y basados en los timestamps de los fotogramas. No solapes clips (máximo 0.3 s) ni repitas el mismo intervalo o plano.
+   "importance": "hero" para salón principal, piscina, barbacoa, vistas o fachada: entre 3.5 y 5.0 s para mostrarlos con calma. "standard" para dormitorios, baños, cocina o pasillos: entre 2.0 y 3.0 s.
    Arco narrativo comercial obligatorio, no cronológico: Hook de impacto (exterior, vistas, piscina o salón luminoso) -> Zona social -> Zona privada (dormitorios, baños) -> Exterior/Extras -> Cierre.
 7. Descarta estrictamente planos feos o muertos: cuartos técnicos, lavadoras, depuradoras, pintura desconchada, garajes oscuros, pasillos vacíos, paredes sin interés, planos movidos o desenfocados.
 8. "transition_in" (cómo entra cada clip; el primero es siempre "cut"): usa "cut" cuando el clip muestra la MISMA estancia que el anterior desde otro ángulo, y una transición de la familia elegida (distinta de "cut") cuando cambias de estancia. Usa solo transiciones permitidas para la familia.
 9. "text_layout": "center_bold" (titular grande centrado), "lower_third_left" (rótulo abajo a la izquierda), "top_badge" (bloque en la zona superior), "clean_no_text" (sin texto).
-   - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text" en las mejores vistas o estancias amplias, para dar respiro visual y acabado cinematográfico. Nunca en el primer clip.
+   - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text", y al menos uno debe ser un clip "hero" (las mejores vistas o estancias amplias), para dar respiro visual y acabado cinematográfico. Nunca en el primer clip.
    - Alterna layouts con coherencia: no repitas el mismo layout en clips seguidos.
 10. "text_animation": "fade_in", "slide_up" o "staggered" (titular y luego dato). Altérnalas con coherencia con la familia (pausadas en gama alta, ágiles en urbano).
 11. "caption": titular comercial en español, máximo 6 palabras, sobre lo que se ve en ESE plano; cadena vacía si el layout es "clean_no_text". En el primer clip el titular mostrado es "hook_title", así que su caption puede quedar vacío.
@@ -133,20 +151,25 @@ MONTAJE (nivel clip)
 14. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.`;
 
 /** Las reglas de marca van al final del prompt para que prevalezcan sobre las genéricas de arriba. */
-export function buildSystemPrompt(brand?: BrandConfig): string {
-  if (!brand) return BASE_PROMPT;
+const withRules = (rules: string[]) =>
+  `${BASE_PROMPT}\n\nREGLAS DE MARCA Y DEL USUARIO (obligatorias, prevalecen sobre las anteriores):\n${rules.join('\n')}`;
+
+export function buildSystemPrompt(brand?: BrandConfig, forcedStyle?: VisualStyleId | null): string {
   const rules: string[] = [];
+  if (forcedStyle)
+    rules.push(`- "visual_style" debe ser EXACTAMENTE "${forcedStyle}" (elegido por el usuario); usa solo las transiciones permitidas para esa familia.`);
+  if (!brand) return rules.length ? withRules(rules) : BASE_PROMPT;
   if (brand.agencyName)
     rules.push(`- El reel lo publica la inmobiliaria "${brand.agencyName}": mantén un tono coherente con una marca profesional; no inventes otros nombres de agencia.`);
   if (brand.ctaText)
     rules.push(`- "end_card.cta" debe ser EXACTAMENTE este texto, sin cambiar ni una letra: "${brand.ctaText}".`);
   if (!brand.showPrice)
     rules.push('- PROHIBIDO mostrar el precio: NO incluyas el precio, importes, cifras en euros ni "€" en "hook_title", en ningún "caption" o "subtitle_detail" ni en la "end_card". Sí puedes rellenar "property.price" con el dato de la nota (es solo para uso interno).');
-  return rules.length ? `${BASE_PROMPT}\n\nREGLAS DE MARCA (obligatorias, prevalecen sobre las anteriores):\n${rules.join('\n')}` : BASE_PROMPT;
+  return rules.length ? withRules(rules) : BASE_PROMPT;
 }
 
-function buildJsonFallbackPrompt(brand?: BrandConfig): string {
-  return `${buildSystemPrompt(brand)}
+function buildJsonFallbackPrompt(brand?: BrandConfig, forcedStyle?: VisualStyleId | null): string {
+  return `${buildSystemPrompt(brand, forcedStyle)}
 
 Responde ÚNICAMENTE con un objeto JSON válido (sin markdown) que cumpla este JSON Schema:
 ${JSON.stringify(REEL_SCHEMA)}`;
@@ -197,12 +220,13 @@ export async function analyzeProperty(
   frames: ExtractedFrame[],
   videoDuration: number,
   brandConfig?: BrandConfig,
+  forcedStyle: VisualStyleId | null = null,
 ): Promise<{ plan: ReelPlan; usage: TokenUsage }> {
   const client = createClient(apiKey, 180_000, 1);
   const intro = `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\nNota del inmueble:\n"""\n${propertyInfo}\n"""\n\nFotogramas:`;
   const images = await Promise.all(
     frames.map(async (f, i) => ({
-      label: `Fotograma ${i + 1} · t=${f.timestamp.toFixed(2)} s`,
+      label: `Fotograma ${i + 1} · t=${f.timestamp.toFixed(1)}s`,
       url: `data:image/jpeg;base64,${(await fs.readFile(f.path)).toString('base64')}`,
     })),
   );
@@ -211,17 +235,19 @@ export async function analyzeProperty(
   // hay cuentas/snapshots que rechazan reasoning o el formato json_schema en un endpoint concreto.
   // Cada 400 de compatibilidad es gratuito, así que se degrada al siguiente modo en vez de fallar.
   const strategies: Strategy[] = [
-    { name: 'responses+reasoning', run: () => callResponses(client, intro, images, true, brandConfig) },
-    { name: 'responses', run: () => callResponses(client, intro, images, false, brandConfig) },
-    { name: 'chat+json_schema', run: () => callChat(client, intro, images, 'json_schema', brandConfig) },
-    { name: 'chat+json_object', run: () => callChat(client, intro, images, 'json_object', brandConfig) },
+    { name: 'responses+reasoning', run: () => callResponses(client, intro, images, true, brandConfig, forcedStyle) },
+    { name: 'responses', run: () => callResponses(client, intro, images, false, brandConfig, forcedStyle) },
+    { name: 'chat+json_schema', run: () => callChat(client, intro, images, 'json_schema', brandConfig, forcedStyle) },
+    { name: 'chat+json_object', run: () => callChat(client, intro, images, 'json_object', brandConfig, forcedStyle) },
   ];
 
   let lastError: unknown;
   for (const [i, strategy] of strategies.entries()) {
     try {
       const { text, usage } = await strategy.run();
-      const plan = applyBrandToPlan(normalizePlan(parseJson(text)), brandConfig);
+      const normalized = normalizePlan(parseJson(text));
+      if (forcedStyle) normalized.visual_style = forcedStyle;
+      const plan = applyBrandToPlan(normalized, brandConfig);
       if (i > 0) console.warn(`[openai] plan obtenido con la estrategia de respaldo "${strategy.name}"`);
       return { plan, usage: { ...usage, strategy: strategy.name } };
     } catch (err) {
@@ -241,6 +267,7 @@ async function callResponses(
   images: Array<{ label: string; url: string }>,
   withReasoning: boolean,
   brand?: BrandConfig,
+  forcedStyle: VisualStyleId | null = null,
 ): Promise<RawResult> {
   const content: OpenAI.Responses.ResponseInputContent[] = [{ type: 'input_text', text: intro }];
   for (const img of images) {
@@ -250,7 +277,7 @@ async function callResponses(
 
   const response = await client.responses.create({
     model: MODEL,
-    instructions: buildSystemPrompt(brand),
+    instructions: buildSystemPrompt(brand, forcedStyle),
     input: [{ role: 'user', content }],
     text: { format: { type: 'json_schema', name: 'reel_plan', strict: true, schema: REEL_SCHEMA } },
     ...(withReasoning ? { reasoning: { effort: REASONING_EFFORT } } : {}),
@@ -284,6 +311,7 @@ async function callChat(
   images: Array<{ label: string; url: string }>,
   mode: 'json_schema' | 'json_object',
   brand?: BrandConfig,
+  forcedStyle: VisualStyleId | null = null,
 ): Promise<RawResult> {
   const content: OpenAI.Chat.Completions.ChatCompletionContentPart[] = [{ type: 'text', text: intro }];
   for (const img of images) {
@@ -295,7 +323,7 @@ async function callChat(
   const response = await client.chat.completions.create({
     model: MODEL,
     messages: [
-      { role: 'system', content: mode === 'json_schema' ? buildSystemPrompt(brand) : buildJsonFallbackPrompt(brand) },
+      { role: 'system', content: mode === 'json_schema' ? buildSystemPrompt(brand, forcedStyle) : buildJsonFallbackPrompt(brand, forcedStyle) },
       { role: 'user', content },
     ],
     response_format:
@@ -390,13 +418,14 @@ function normalizePlan(raw: unknown): ReelPlan {
       start_sec: Number(c.start_sec),
       end_sec: Number(c.end_sec),
       caption: maxWords(text(c.caption, 60), 6),
+      importance: c.importance === 'hero' ? 'hero' : 'standard',
       subtitle_detail: maxWords(text(c.subtitle_detail, 40), 6),
       transition_in: text(c.transition_in, 20),
       text_layout: text(c.text_layout, 20),
       text_animation: text(c.text_animation, 20),
     }))
     .filter((c: { start_sec: number; end_sec: number }) => Number.isFinite(c.start_sec) && Number.isFinite(c.end_sec))
-    .slice(0, 9);
+    .slice(0, 12);
   const art = sanitizeArtDirection(
     { visual_style: r.visual_style, hook_variant: r.hook_variant, music_mood: r.music_mood },
     rawClips,
@@ -407,6 +436,11 @@ function normalizePlan(raw: unknown): ReelPlan {
 
   return {
     property,
+    value_inventory: (Array.isArray(r.value_inventory) ? r.value_inventory : [])
+      .filter((v: unknown) => v && typeof v === 'object')
+      .map((v: Record<string, unknown>) => ({ item: text(v.item, 40), timestamp_sec: Number(v.timestamp_sec), hero: v.hero === true }))
+      .filter((v: { item: string; timestamp_sec: number }) => v.item && Number.isFinite(v.timestamp_sec))
+      .slice(0, 20),
     visual_highlights: (Array.isArray(r.visual_highlights) ? r.visual_highlights : [])
       .map((h: unknown) => text(h, 40))
       .filter(Boolean)

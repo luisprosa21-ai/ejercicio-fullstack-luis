@@ -141,6 +141,7 @@ export interface ArtClip {
   start_sec: number;
   end_sec: number;
   caption: string;
+  importance?: 'hero' | 'standard' | string;
   subtitle_detail?: string;
   transition_in?: Transition | string;
   text_layout?: TextLayout | string;
@@ -157,6 +158,7 @@ export interface SanitizedClip {
   start_sec: number;
   end_sec: number;
   caption: string;
+  importance: 'hero' | 'standard';
   subtitle_detail: string;
   transition_in: Transition;
   text_layout: TextLayout;
@@ -175,7 +177,8 @@ export interface SanitizedArt {
  * - familia, hook y música válidos (o los de la familia por defecto);
  * - transiciones dentro de la familia y primer clip en corte;
  * - el primer clip nunca es "clean_no_text" (lleva el hook);
- * - entre 1 y 2 clips "clean_no_text" cuando hay 3 o más clips (respiro visual);
+ * - entre 1 y 2 clips "clean_no_text" cuando hay 3 o más clips, y al menos uno de ellos "hero"
+ *   (las mejores imágenes respiran sin texto encima);
  * - nunca 3 clips seguidos con el mismo layout;
  * - sin texto en los clips limpios.
  */
@@ -185,6 +188,7 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     start_sec: clip.start_sec,
     end_sec: clip.end_sec,
     caption: clip.caption ?? '',
+    importance: clip.importance === 'hero' ? 'hero' : 'standard',
     subtitle_detail: (clip.subtitle_detail ?? '').trim(),
     transition_in: sanitizeTransition(style, clip.transition_in, i),
     text_layout: isTextLayout(clip.text_layout) ? clip.text_layout : style.layoutCycle[i % style.layoutCycle.length],
@@ -194,17 +198,19 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
   if (out[0]?.text_layout === 'clean_no_text') out[0].text_layout = 'center_bold';
 
   if (out.length >= 3) {
-    const cleanIdx = out.map((c, i) => (c.text_layout === 'clean_no_text' ? i : -1)).filter((i) => i > 0);
-    if (cleanIdx.length === 0) {
-      // Sin plano limpio: se usa el clip más largo (suele ser la mejor vista), excluyendo el hook.
-      let best = 1;
-      for (let i = 2; i < out.length; i++) {
-        if (out[i].end_sec - out[i].start_sec > out[best].end_sec - out[best].start_sec) best = i;
-      }
+    const length = (i: number) => out[i].end_sec - out[i].start_sec;
+    const isClean = (i: number) => out[i].text_layout === 'clean_no_text';
+    const heroes = out.map((_, i) => i).filter((i) => i > 0 && out[i].importance === 'hero');
+    // Al menos un plano limpio "hero": el hero más largo (o, si no hay hero, el clip más largo) se queda sin texto.
+    if (!heroes.some(isClean)) {
+      const pool = heroes.length ? heroes : out.map((_, i) => i).filter((i) => i > 0);
+      const best = pool.reduce((a, b) => (length(b) > length(a) ? b : a));
       out[best].text_layout = 'clean_no_text';
-    } else if (cleanIdx.length > 2) {
-      for (const i of cleanIdx.slice(2)) out[i].text_layout = style.layoutCycle[i % style.layoutCycle.length];
     }
+    // Máximo 2 planos limpios: se conservan primero los hero.
+    const clean = out.map((_, i) => i).filter((i) => i > 0 && isClean(i));
+    const keep = [...clean.filter((i) => out[i].importance === 'hero'), ...clean.filter((i) => out[i].importance !== 'hero')].slice(0, 2);
+    for (const i of clean) if (!keep.includes(i)) out[i].text_layout = style.layoutCycle[i % style.layoutCycle.length];
   }
 
   for (let i = 2; i < out.length; i++) {
@@ -233,6 +239,6 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
 export function describeStylesForPrompt(): string {
   return VISUAL_STYLES.map((id) => {
     const s = STYLES[id];
-    return `- "${id}": ${s.brief} Clips de ${s.clipDuration.min}–${s.clipDuration.max} s. Transiciones permitidas: ${s.transitions.map((t) => `"${t}"`).join(', ')}.`;
+    return `- "${id}": ${s.brief} Transiciones permitidas: ${s.transitions.map((t) => `"${t}"`).join(', ')}.`;
   }).join('\n');
 }

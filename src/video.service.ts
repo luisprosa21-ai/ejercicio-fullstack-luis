@@ -17,19 +17,20 @@ import {
 } from './styles';
 import { OUT_H, OUT_W, buildTextOverlay, escapeFilterValue, toFfmpegPath, wrapText, type Fonts } from './overlays';
 import { FPS, buildTransitionGraph, planTimeline, type TimelineSegment } from './transitions';
+import { frameTimestamps, sanitizeClips, type CoverageReport, type InventoryItem } from './clips';
 
 export { wrapText } from './overlays';
+export { sanitizeClips, frameTimestamps } from './clips';
 
 const execFileAsync = promisify(execFile);
 
 const END_CARD_SEC = 3;
 const MUSIC_FADE_IN_SEC = 0.5;
 const MUSIC_FADE_OUT_SEC = 1.2;
-const FRAME_COUNT = 26;
 const ZOOM_END = 1.035;
 const FLASH = { minClipSec: 2.4, punchSec: 0.3, zoom: 1.12 };
 
-const ASSETS_DIR = path.resolve(__dirname, '..', 'assets');
+export const ASSETS_DIR = path.resolve(__dirname, '..', 'assets');
 const FALLBACK_FONTS = [
   '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
   'C:/Windows/Fonts/arialbd.ttf',
@@ -45,7 +46,7 @@ const TRANSITION_ENGINE: 'segments' | 'graph' = process.env.REEL_TRANSITIONS ===
 
 // Render free tiene 512 MB: limitamos hilos de decodificación/codificación y usamos preset rápido.
 // Todos los segmentos comparten estos parámetros para que el concat demuxer pueda unirlos sin recodificar.
-function encodeArgs(crf = 20): string[] {
+export function encodeArgs(crf = 20): string[] {
   return [
     '-r', String(FPS),
     '-pix_fmt', 'yuv420p',
@@ -74,6 +75,7 @@ export interface ExtractedFrame {
 export type ClipPlan = ArtClip;
 
 export interface RenderPlan extends ArtDirection {
+  value_inventory?: InventoryItem[];
   hook_title: string;
   clips: ClipPlan[];
   end_card: { headline: string; details_line: string; cta: string };
@@ -90,7 +92,7 @@ async function run(cmd: 'ffmpeg' | 'ffprobe', args: string[]): Promise<string> {
   }
 }
 
-function ffmpeg(args: string[]): Promise<string> {
+export function ffmpeg(args: string[]): Promise<string> {
   return run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-loglevel', 'error', ...args]);
 }
 
@@ -134,8 +136,8 @@ export async function extractFrames(videoPath: string, outDir: string, info?: Vi
   await fs.mkdir(outDir, { recursive: true });
 
   const frames: ExtractedFrame[] = [];
-  for (let i = 0; i < FRAME_COUNT; i++) {
-    const timestamp = Number(((duration * (i + 0.5)) / FRAME_COUNT).toFixed(2));
+  // Muestreo denso: 1 fotograma cada 1.5 s (máx. 40) para que gpt-5.4 vea todas las estancias.
+  for (const [i, timestamp] of frameTimestamps(duration).entries()) {
     const framePath = path.join(outDir, `frame_${String(i).padStart(2, '0')}.jpg`);
     try {
       // Seek antes de -i (rápido) y un fotograma por proceso: memoria mínima y timestamp exacto.
@@ -153,50 +155,8 @@ export async function extractFrames(videoPath: string, outDir: string, info?: Vi
       // Un fotograma suelto ilegible (p. ej. el último) no debe tumbar el job.
     }
   }
-  if (frames.length < 4) throw new Error('No se pudieron extraer fotogramas del vídeo.');
+  if (frames.length < Math.min(4, frameTimestamps(duration).length)) throw new Error('No se pudieron extraer fotogramas del vídeo.');
   return frames;
-}
-
-/** Ajusta los clips a la duración real y al ritmo de la familia; si no queda un plan usable, reparte el vídeo. */
-export function sanitizeClips(clips: ClipPlan[], duration: number, rhythm = { min: 1.5, max: 4 }): ClipPlan[] {
-  const minLen = Math.min(rhythm.min, duration);
-  const maxLen = rhythm.max;
-  const valid: ClipPlan[] = [];
-
-  for (const clip of clips) {
-    let start = Number(clip.start_sec);
-    let end = Number(clip.end_sec);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    if (start >= duration - 0.5) continue; // el modelo apuntó fuera del vídeo: mejor descartar que repetir el final
-    start = Math.min(Math.max(0, start), duration);
-    end = Math.min(Math.max(0, end), duration);
-    if (end < start) [start, end] = [end, start];
-    if (end - start > maxLen) end = start + maxLen;
-    if (end - start < minLen) {
-      end = Math.min(duration, start + minLen);
-      start = Math.max(0, end - minLen);
-    }
-    if (end - start < minLen - 0.01) continue;
-    const s = start;
-    const e = end;
-    const duplicated = valid.some((v) => Math.min(e, v.end_sec) - Math.max(s, v.start_sec) > (e - s) * 0.5);
-    if (duplicated) continue;
-    valid.push({ ...clip, start_sec: round2(start), end_sec: round2(end), caption: clip.caption ?? '' });
-    if (valid.length === 9) break;
-  }
-
-  if (valid.length >= 3 || (duration < 6 && valid.length >= 1)) return valid;
-  return fallbackClips(duration, clips, (rhythm.min + rhythm.max) / 2);
-}
-
-function fallbackClips(duration: number, original: ClipPlan[], target: number): ClipPlan[] {
-  const count = Math.max(1, Math.min(8, Math.floor(duration / target)));
-  const slot = duration / count;
-  const len = Math.min(target, slot);
-  return Array.from({ length: count }, (_, i) => {
-    const start = i * slot + (slot - len) / 2;
-    return { ...(original[i] ?? { caption: '' }), start_sec: round2(start), end_sec: round2(start + len) };
-  });
 }
 
 function round2(n: number): number {
@@ -223,7 +183,7 @@ function resolveFont(candidates: readonly string[] = ['font.ttf']): string {
   throw new Error('No se encontró assets/font.ttf ni una fuente de respaldo.');
 }
 
-function resolveFonts(style: VisualStyle): Fonts {
+export function resolveFonts(style: VisualStyle): Fonts {
   return { title: resolveFont(style.fonts.title), body: resolveFont(style.fonts.body) };
 }
 
@@ -242,15 +202,15 @@ export function pickMusic(mood: MusicMood): string | null {
   return null;
 }
 
-function baseVideoFilter(info: VideoInfo): string {
+export function baseVideoFilter(info: VideoInfo, width = OUT_W, height = OUT_H): string {
   if (info.isVertical) {
-    return `[0:v]fps=30,scale=${OUT_W}:${OUT_H}:force_original_aspect_ratio=increase,crop=${OUT_W}:${OUT_H},setsar=1[base]`;
+    return `[0:v]fps=30,scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1[base]`;
   }
   // Fondo desenfocado calculado a 180x320 y reescalado: el blur a resolución completa dispara la RAM.
   return [
     `[0:v]fps=30,split=2[bgsrc][fgsrc]`,
-    `[bgsrc]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,boxblur=10:2,scale=${OUT_W}:${OUT_H},setsar=1[bg]`,
-    `[fgsrc]scale=${OUT_W}:-2,setsar=1[fg]`,
+    `[bgsrc]scale=180:320:force_original_aspect_ratio=increase,crop=180:320,boxblur=10:2,scale=${width}:${height},setsar=1[bg]`,
+    `[fgsrc]scale=${width}:-2,setsar=1[fg]`,
     `[bg][fg]overlay=(W-w)/2:(H-h)/2[base]`,
   ].join(';');
 }
@@ -464,7 +424,7 @@ async function renderEndCard(plan: RenderPlan, ctx: RenderContext): Promise<stri
   return out;
 }
 
-async function countFrames(file: string): Promise<number> {
+export async function countFrames(file: string): Promise<number> {
   const out = await run('ffprobe', [
     '-v', 'error', '-select_streams', 'v:0', '-count_packets',
     '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file,
@@ -527,6 +487,7 @@ export interface RenderResult {
   outputPath: string;
   duration: number;
   clips: SanitizedClip[];
+  coverage: CoverageReport[];
   hasMusic: boolean;
   music: string | null;
   logoUsed: boolean;
@@ -548,7 +509,8 @@ export async function renderReel(
   const videoInfo = info ?? (await probeVideo(videoPath));
   const style = getStyle(plan.visual_style);
   // El plan se vuelve a sanitizar aquí: el render nunca confía en el origen (IA, demo o tests).
-  const art = sanitizeArtDirection(plan, sanitizeClips(plan.clips, videoInfo.duration, style.clipDuration));
+  const validated = sanitizeClips(plan.clips, videoInfo.duration, { inventory: plan.value_inventory });
+  const art = sanitizeArtDirection(plan, validated.clips);
   const ctx: RenderContext = {
     jobDir: outDir,
     fonts: resolveFonts(style),
@@ -622,6 +584,7 @@ export async function renderReel(
     outputPath,
     duration: round2(finalDuration),
     clips: art.clips,
+    coverage: validated.coverage,
     hasMusic: music !== null,
     music: music ? path.relative(ASSETS_DIR, music) : null,
     logoUsed: ctx.logo !== null,
