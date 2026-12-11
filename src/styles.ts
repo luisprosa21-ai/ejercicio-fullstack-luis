@@ -1,3 +1,5 @@
+import { roomKey } from './rooms';
+
 /**
  * Catálogo cerrado de familias estéticas. gpt-5.4 elige familia y decisiones por clip; este módulo
  * garantiza que cualquier elección inválida o incoherente se reemplaza por un valor seguro de la familia,
@@ -199,11 +201,76 @@ export interface SanitizedArt {
  * - familia, hook y música válidos (o los de la familia por defecto);
  * - transiciones dentro de la familia y primer clip en corte;
  * - el primer clip nunca es "clean_no_text" (lleva el hook);
- * - entre 1 y 2 clips "clean_no_text" cuando hay 3 o más clips, y al menos uno de ellos "hero"
+ * - planos "clean_no_text" según cleanShotRange (al menos 2 repartidos desde 7 clips), uno de ellos "hero",
+ *   y nunca dos textos seguidos sobre la misma estancia
  *   (las mejores imágenes respiran sin texto encima);
  * - nunca 3 clips seguidos con el mismo layout;
  * - sin texto en los clips limpios.
  */
+/** Planos limpios: 1–2 en reels cortos; desde 7 clips, al menos 2 bien repartidos (3 como mucho desde 10). */
+export function cleanShotRange(clips: number): { min: number; max: number } {
+  return { min: clips >= 7 ? 2 : 1, max: clips >= 10 ? 3 : 2 };
+}
+
+/** Dos clips seguidos de la misma estancia con texto: el segundo debe ir sin texto. */
+function sameRoomText(out: SanitizedClip[], i: number): boolean {
+  const room = roomKey(out[i].room);
+  return i > 0 && room !== '' && room === roomKey(out[i - 1].room) && out[i - 1].text_layout !== 'clean_no_text' && out[i].text_layout !== 'clean_no_text';
+}
+
+/**
+ * Aire visual: al menos un plano limpio "hero"; el número de planos limpios dentro de cleanShotRange,
+ * sin dos seguidos y repartidos (cada nuevo hueco va lo más lejos posible de los demás); y nunca dos
+ * textos seguidos sobre la misma estancia (esta regla prevalece sobre el máximo).
+ */
+function balanceCleanShots(out: SanitizedClip[], style: VisualStyle): void {
+  const { min, max } = cleanShotRange(out.length);
+  const length = (i: number) => out[i].end_sec - out[i].start_sec;
+  const isClean = (i: number) => out[i].text_layout === 'clean_no_text';
+  const indices = out.map((_, i) => i).filter((i) => i > 0);
+  const withText = (i: number) => (out[i].text_layout = style.layoutCycle[i % style.layoutCycle.length]);
+
+  // 1) Al menos un plano limpio "hero" (el hero más largo o, si no hay, el clip más largo).
+  const heroes = indices.filter((i) => out[i].importance === 'hero');
+  if (!heroes.some(isClean)) {
+    const pool = heroes.length ? heroes : indices;
+    out[pool.reduce((a, b) => (length(b) > length(a) ? b : a))].text_layout = 'clean_no_text';
+  }
+
+  // 2) Nunca dos textos seguidos sobre la misma estancia: obligatorios, cuentan para el reparto.
+  const forced = new Set<number>();
+  for (const i of indices) {
+    if (sameRoomText(out, i)) {
+      out[i].text_layout = 'clean_no_text';
+      forced.add(i);
+    }
+  }
+
+  // 3) Sin dos planos limpios seguidos (salvo los obligatorios) y como mucho "max": se conservan
+  //    primero los obligatorios, luego los hero.
+  for (const i of indices) if (i > 1 && isClean(i) && isClean(i - 1) && !forced.has(i) && !forced.has(i - 1)) withText(i);
+  const clean = indices.filter(isClean);
+  const rank = (i: number) => (forced.has(i) ? 2 : 0) + (out[i].importance === 'hero' ? 1 : 0);
+  const keep = [...clean].sort((a, b) => rank(b) - rank(a) || a - b).slice(0, Math.max(max, forced.size));
+  for (const i of clean) if (!keep.includes(i)) withText(i);
+
+  // 4) Hasta "min": cada nuevo plano limpio en el hueco más alejado del hook y de los demás limpios,
+  //    nunca junto a otro limpio; a igual distancia, el hero más largo.
+  while (indices.filter(isClean).length < min) {
+    const taken = [0, ...indices.filter(isClean)];
+    const candidates = indices.filter((i) => !isClean(i) && !isClean(i - 1) && !(i + 1 < out.length && isClean(i + 1)));
+    if (!candidates.length) break;
+    const gap = (i: number) => Math.min(...taken.map((t) => Math.abs(t - i)));
+    const best = candidates.reduce((a, b) => {
+      const d = gap(b) - gap(a);
+      if (d !== 0) return d > 0 ? b : a;
+      const h = Number(out[b].importance === 'hero') - Number(out[a].importance === 'hero');
+      return h > 0 || (h === 0 && length(b) > length(a)) ? b : a;
+    });
+    out[best].text_layout = 'clean_no_text';
+  }
+}
+
 export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): SanitizedArt {
   const style = getStyle(art.visual_style);
   const out: SanitizedClip[] = clips.map((clip, i) => ({
@@ -243,21 +310,7 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     }
   }
 
-  if (out.length >= 3) {
-    const length = (i: number) => out[i].end_sec - out[i].start_sec;
-    const isClean = (i: number) => out[i].text_layout === 'clean_no_text';
-    const heroes = out.map((_, i) => i).filter((i) => i > 0 && out[i].importance === 'hero');
-    // Al menos un plano limpio "hero": el hero más largo (o, si no hay hero, el clip más largo) se queda sin texto.
-    if (!heroes.some(isClean)) {
-      const pool = heroes.length ? heroes : out.map((_, i) => i).filter((i) => i > 0);
-      const best = pool.reduce((a, b) => (length(b) > length(a) ? b : a));
-      out[best].text_layout = 'clean_no_text';
-    }
-    // Máximo 2 planos limpios: se conservan primero los hero.
-    const clean = out.map((_, i) => i).filter((i) => i > 0 && isClean(i));
-    const keep = [...clean.filter((i) => out[i].importance === 'hero'), ...clean.filter((i) => out[i].importance !== 'hero')].slice(0, 2);
-    for (const i of clean) if (!keep.includes(i)) out[i].text_layout = style.layoutCycle[i % style.layoutCycle.length];
-  }
+  if (out.length >= 3) balanceCleanShots(out, style);
 
   for (let i = 2; i < out.length; i++) {
     const layout = out[i].text_layout;
@@ -265,6 +318,9 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
       out[i].text_layout = style.layoutCycle.find((l) => l !== layout) ?? 'center_bold';
     }
   }
+
+  // La regla de no repetir 3 layouts puede devolver texto a un clip: la de la estancia prevalece.
+  for (let i = 1; i < out.length; i++) if (sameRoomText(out, i)) out[i].text_layout = 'clean_no_text';
 
   // Anti-monotonía: un plano limpio justo después del hook no puede durar más de 3 s (90 fotogramas).
   const afterHook = out[1];
