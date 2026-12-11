@@ -13,7 +13,9 @@ export function normalizeRoom(room: string | undefined): string {
 }
 
 const MAIN_ROOM = /\b(salon|comedor|living|sala de estar|estar)\b/;
-const SECONDARY_ROOM = /\b(bano|banos|aseo|aseos|vestidor|vestidores|despacho|despachos)\b/;
+const SECONDARY_ROOM = /\b(bano|banos|aseo|aseos|vestidor|vestidores|despacho|despachos|escritorio)\b/;
+const BEDROOM = /\b(dormitorio|dormitorios|habitacion|habitaciones|cuarto)\b/;
+const MAIN_BEDROOM = /\b(principal|suite|matrimonio|master)\b/;
 
 /** Clave de estancia: el salón-comedor es una sola estancia aunque el modelo la nombre de varias formas. */
 export function roomKey(room: string | undefined): string {
@@ -28,6 +30,16 @@ export function roomKind(room: string | undefined): RoomKind {
   if (!n) return 'other';
   if (MAIN_ROOM.test(n)) return 'main';
   return SECONDARY_ROOM.test(n) ? 'secondary' : 'other';
+}
+
+/**
+ * Estancia de menor peso para el ritmo: las secundarias (baño, aseo, vestidor, despacho/escritorio) y
+ * cualquier dormitorio que no sea el principal. En warm y urban sus clips duran como mucho 2.5 s.
+ */
+export function isMinorRoom(room: string | undefined): boolean {
+  const n = normalizeRoom(room);
+  if (!n) return false;
+  return SECONDARY_ROOM.test(n) || (BEDROOM.test(n) && !MAIN_BEDROOM.test(n));
 }
 
 /** Topes globales de clips por estancia. */

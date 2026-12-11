@@ -156,6 +156,7 @@ ${describeStylesForPrompt()}
 MONTAJE (nivel clip)
 6. "clips": duración total entre 25 y 38 s. start_sec/end_sec dentro del vídeo y basados en los timestamps de los fotogramas. No solapes clips (máximo 0.3 s) ni repitas el mismo intervalo o plano.
    DURACIÓN ESTRICTA POR FAMILIA (a 30 fps; la indica el catálogo de estilos): urban_dynamic 45–84 fotogramas (1.5–2.8 s) y solo el clip 1 (hook) puede llegar a 90 (3.0 s); warm_minimal 60–105 (2.0–3.5 s); editorial_luxury 75–120 (2.5–4.0 s). Ningún clip, tampoco un plano secuencia, puede pasar del máximo de su familia.
+   En warm_minimal y urban_dynamic, los clips de ESTANCIAS SECUNDARIAS (segundo dormitorio, despacho o escritorio, vestidor, baño) duran como máximo 75 fotogramas (2.5 s): nunca pesan más en pantalla que el hook, el salón o la terraza/piscina. Nombra esas estancias con claridad en "room" ("dormitorio 2", "baño", "despacho").
    El PRIMER clip (hook) es el plano más impactante de la vivienda y dura entre 2.0 y 3.0 s.
    "importance": "hero" para salón principal, piscina, barbacoa, vistas o fachada (usa la parte alta del rango de la familia); "standard" para dormitorios, baños, cocina o pasillos (parte baja del rango).
    "block": bloque comercial del clip ("Hook", "Zona social", "Exterior / Atractivos", "Cocina", "Zona privada", "Extras"...). Tras el hook, agrupa el recorrido en bloques ordenados según lo que mejor vende la propiedad: los clips de un mismo bloque van seguidos y NUNCA se mezclan clips sueltos de distintas estancias al azar.

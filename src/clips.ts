@@ -4,7 +4,7 @@
  * todos los atractivos del inventario. Funciones puras: se prueban sin FFmpeg.
  */
 
-import { MAIN_ROOM_MAX_SHARE, ROOM_CAPS, roomKey, roomKind } from './rooms';
+import { MAIN_ROOM_MAX_SHARE, ROOM_CAPS, isMinorRoom, roomKey, roomKind } from './rooms';
 
 export { normalizeRoom } from './rooms';
 
@@ -52,6 +52,13 @@ export interface DurationLimits {
   min: number;
   max: number;
   hookMax: number;
+  /** Máximo para estancias secundarias (segundo dormitorio, despacho, vestidor, baño). Sin valor: "max". */
+  secondaryMax?: number;
+}
+
+/** Máximo de un clip que no es el hook: el de su estancia si es secundaria y el estilo lo limita. */
+function clipMax(clip: ClipLike, limits: DurationLimits): number {
+  return limits.secondaryMax !== undefined && isMinorRoom(clip.room) ? Math.min(limits.max, limits.secondaryMax) : limits.max;
 }
 
 export interface InventoryItem {
@@ -77,7 +84,9 @@ const overlap = (a: ClipLike, b: ClipLike) => Math.min(a.end_sec, b.end_sec) - M
 /** Rango de duración de un clip: límites del estilo si los hay; si no, hook, plano secuencia o importancia. */
 function rangeFor(clip: ClipLike, isHook: boolean, limits?: DurationLimits): { min: number; max: number } {
   if (limits) {
-    return isHook ? { min: Math.max(limits.min, HOOK_DURATION.min), max: limits.hookMax } : { min: limits.min, max: limits.max };
+    if (isHook) return { min: Math.max(limits.min, HOOK_DURATION.min), max: limits.hookMax };
+    const max = clipMax(clip, limits);
+    return { min: Math.min(limits.min, max), max };
   }
   if (isHook) return HOOK_DURATION;
   const base = IMPORTANCE_DURATION[importanceOf(clip)];
@@ -170,7 +179,7 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     const next = accepted[i + 1];
     const gap = next.start_sec - cur.end_sec;
     const span = next.end_sec - cur.start_sec;
-    if (gap >= -MAX_OVERLAP_SEC && gap <= MERGE.maxGapSec && span <= maxSpan) {
+    if (gap >= -MAX_OVERLAP_SEC && gap <= MERGE.maxGapSec && span <= spanLimit(cur, next, maxSpan, limits)) {
       accepted[i] = {
         ...cur,
         end_sec: round2(next.end_sec),
@@ -190,7 +199,7 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
   // 1c) Anti-jump-cut: dos clips seguidos de la misma estancia a menos de 3 s en el vídeo original se
   //     funden (si son cronológicos y caben en el máximo del estilo) o se descarta el peor de los dos.
   const inventoryTimes = (options.inventory ?? []).map((v) => Number(v.timestamp_sec)).filter(Number.isFinite);
-  removeJumpCuts(accepted, maxSpan, inventoryTimes);
+  removeJumpCuts(accepted, maxSpan, inventoryTimes, limits);
 
   // 1d) Tope global por estancia: 1 clip por estancia secundaria (baño, vestidor, despacho) y 2 para el
   //     salón-comedor. Se conserva el clip que cubre un atractivo del inventario, luego el "hero".
@@ -258,6 +267,18 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
   //     descarta el segundo (salvo que proteja un atractivo).
   limitMainRoomShare(accepted, limits?.min ?? MIN_CLIP_SEC, protectedTimes);
 
+  // 3d) Red de seguridad del tope de estancias secundarias (75 fotogramas en warm y urban): ningún paso
+  //     anterior las alarga, pero una fusión o un rescate futuros no deben poder saltárselo.
+  if (limits?.secondaryMax !== undefined) {
+    for (let i = 1; i < accepted.length; i++) {
+      const c = accepted[i];
+      const excess = len(c) - clipMax(c, limits);
+      if (excess <= 0.005) continue;
+      const keepsEnd = protectedTimes.some((t) => covers(c, t) && t > c.start_sec + len(c) / 2) || c.ends_on_turn;
+      accepted[i] = keepsEnd ? { ...c, start_sec: round2(c.start_sec + excess) } : { ...c, end_sec: round2(c.end_sec - excess) };
+    }
+  }
+
   // 4) Red de seguridad: con menos de 3 clips válidos se reparte el vídeo uniformemente.
   const clips = accepted.length >= 3 || (duration < 8 && accepted.length >= 1) ? accepted : fallbackClips(input, duration, limits);
   return { clips, coverage, totalSec: round2(clips.reduce((s, c) => s + len(c), 0)) };
@@ -273,7 +294,13 @@ function keepScore(c: ClipLike, inventoryTimes: number[]): number {
   return (inventoryTimes.some((t) => covers(c, t)) ? 2 : 0) + (importanceOf(c) === 'hero' ? 1 : 0);
 }
 
-function removeJumpCuts(clips: ClipLike[], maxSpan: number, inventoryTimes: number[]): void {
+/** Duración máxima de la fusión de dos clips: si alguno es de una estancia secundaria, su tope. */
+function spanLimit(a: ClipLike, b: ClipLike, maxSpan: number, limits?: DurationLimits): number {
+  if (!limits) return maxSpan;
+  return Math.min(maxSpan, clipMax(a, limits), clipMax(b, limits));
+}
+
+function removeJumpCuts(clips: ClipLike[], maxSpan: number, inventoryTimes: number[], limits?: DurationLimits): void {
   for (let i = 0; i < clips.length - 1; ) {
     const cur = clips[i];
     const next = clips[i + 1];
@@ -283,7 +310,7 @@ function removeJumpCuts(clips: ClipLike[], maxSpan: number, inventoryTimes: numb
       continue;
     }
     const chronological = next.start_sec >= cur.end_sec - MAX_OVERLAP_SEC;
-    if (i > 0 && chronological && next.end_sec - cur.start_sec <= maxSpan) {
+    if (i > 0 && chronological && next.end_sec - cur.start_sec <= spanLimit(cur, next, maxSpan, limits)) {
       clips[i] = {
         ...cur,
         end_sec: round2(next.end_sec),

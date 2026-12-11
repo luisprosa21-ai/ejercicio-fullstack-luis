@@ -72,6 +72,7 @@ Al arrancar, la consola muestra la configuración activa, por ejemplo `[config] 
   - `warm_minimal`: Cormorant Garamond + DM Sans, solo corte o fundido de 9 fotogramas (sin wipes) y una línea lateral fina de 3 px.
   - `bold_showcase` usa la plantilla urban.
   - Las tres respetan `layout` (`center_bold`, `top_badge`, `lower_third_left`) y ponen siempre un **scrim** detrás del texto: degradado inferior en el lower third, superior en el badge y radial en el centrado. Urban y warm usan una versión algo más densa y una sombra de texto más fuerte para paredes blancas y techos iluminados. El lower third queda a ≥ 260 px del borde inferior y ≥ 140 px del derecho.
+  - **Hook**: el texto del clip 1 entra desde el fotograma 0, sin retardo en ninguna variante, y llega al 100 % de opacidad y a su posición final en 11 fotogramas (≈ 0.35 s) con la curva suave de cada familia. El resto de clips conserva sus tiempos.
   - `top_badge` va arriba a la derecha, alineado a la derecha, para no competir con el logo (arriba a la izquierda).
   - El titular `center_bold` nunca pasa de 2 líneas: se parte en dos líneas equilibradas sin salto automático y el cuerpo se reduce hasta que la más larga quepa en 840 px.
   - **Fuentes**: autoalojadas en `public/fonts/` (OFL, subconjunto latino con €, ² y ·) y cargadas con `staticFile()`: funcionan sin red en Studio y en el render. Si la agencia deja sus fuentes en `assets/fonts/` (`editorial.ttf`, `bold.ttf`, `regular.ttf`), esas tienen prioridad.
@@ -122,6 +123,7 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
 - **Inventario** (`value_inventory`): gpt-5.4 lista primero cada atractivo con su timestamp. Si ningún clip lo cubre, el validador añade uno alrededor de ese instante; el resumen indica cuáles estaban cubiertos, cuáles se añadieron y cuáles faltan.
 - **Ritmo estricto por familia** (30 fps): `urban_dynamic` 45–84 fotogramas (solo el hook llega a 90), `warm_minimal` 60–105, `editorial_luxury` 75–120. `importance` decide si un clip va a la parte alta (`hero`) o baja (`standard`) del rango. Total 25–38 s.
 - **Anti-monotonía**: como mucho 120 fotogramas seguidos en la misma estancia (`room`) y un plano limpio justo después del hook no pasa de 90.
+- **Estancias secundarias** en warm y urban (segundo dormitorio, despacho o escritorio, vestidor, baño): como mucho 75 fotogramas (2.5 s) por clip, también tras fusiones; editorial no tiene este tope.
 - **Tope por estancia** (`src/rooms.ts`): 1 clip por estancia secundaria (baño, aseo, vestidor, despacho) y 2 para el salón-comedor, que además no pasa del 30 % del metraje. Se conserva el clip que cubre un atractivo del inventario y, después, el `hero`.
 - **Anti-jump-cut**: dos clips seguidos de la misma estancia a menos de 3 s en el vídeo original se funden (si caben en el máximo del estilo) o se descarta el peor.
 - **In-points limpios** (prompt): cada clip empieza con el marco de la puerta ya cruzado y la exposición del móvil estabilizada; nunca sobre una pared blanca de pasillo.

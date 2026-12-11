@@ -29,7 +29,7 @@ export interface VisualStyle {
    * Límites ESTRICTOS de duración por clip (segundos; ×30 = fotogramas). hookMax: máximo del clip 1.
    * Los impone sanitizeClips aunque el modelo no los respete.
    */
-  clipDuration: { min: number; max: number; hookMax: number };
+  clipDuration: { min: number; max: number; hookMax: number; secondaryMax?: number };
   grade: string;
   transitions: readonly Transition[];
   /** Transición que sustituye a una inválida cuando hay cambio de estancia. */
@@ -72,7 +72,8 @@ export const STYLES: Record<VisualStyleId, VisualStyle> = {
   urban_dynamic: {
     id: 'urban_dynamic',
     brief: 'Alquileres y pisos para público joven. Ritmo ágil, color vivo, titulares Bold en mayúsculas.',
-    clipDuration: { min: 1.5, max: 2.8, hookMax: 3.0 },
+    // Estancias secundarias (segundo dormitorio, despacho, vestidor, baño): 75 fotogramas como máximo.
+    clipDuration: { min: 1.5, max: 2.8, hookMax: 3.0, secondaryMax: 2.5 },
     grade: 'eq=contrast=1.08:brightness=0.02:saturation=1.14',
     // Mayoría de cortes secos; como mucho 2 slides en todo el reel y nunca seguidos.
     transitions: ['cut', 'slideleft'],
@@ -90,7 +91,7 @@ export const STYLES: Record<VisualStyleId, VisualStyle> = {
   warm_minimal: {
     id: 'warm_minimal',
     brief: 'Viviendas familiares y luminosas. Ritmo equilibrado, imagen luminosa y limpia, línea vertical de acento.',
-    clipDuration: { min: 2.0, max: 3.5, hookMax: 3.0 },
+    clipDuration: { min: 2.0, max: 3.5, hookMax: 3.0, secondaryMax: 2.5 },
     grade: 'eq=contrast=1.04:brightness=0.03:saturation=1.08',
     // Sin wipes: solo corte o fundido corto (9 fotogramas).
     transitions: ['cut', 'fade'],
