@@ -6,10 +6,12 @@ import {
   BODY_FONT,
   ClipVideo,
   FALLBACK_STACK,
+  STRONG_TEXT_SHADOW,
   Scrim,
-  TEXT_SHADOW,
   TITLE_FONT,
+  TitleLines,
   effectiveLayout,
+  fitTwoLines,
   guardPrice,
   layoutBox,
 } from '../components/common';
@@ -38,6 +40,9 @@ const EditorialScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps
   const veil = interpolate(frame, [delay, delay + 15], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const subDelay = delay + (clip.animation === 'staggered' ? 14 : 8);
   const layout = effectiveLayout(clip.layout);
+  const centered = layout === 'center_bold';
+  // Playfair Display 600: ~0.56 em por carácter. Dos líneas como máximo.
+  const hook = fitTwoLines(clip.title, { base: 86, min: 60, charEm: 0.56 });
 
   return (
     <AbsoluteFill>
@@ -52,14 +57,24 @@ const EditorialScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps
               flexDirection: 'column',
               gap: 18,
               color: '#fff',
-              textShadow: TEXT_SHADOW,
+              // Scrim sobrio (gama alta) compensado con una sombra de texto algo más densa.
+              textShadow: STRONG_TEXT_SHADOW,
               ...layoutBox(layout),
             }}
           >
             {clip.title ? (
               <MaskReveal delay={delay} fromSide={fromSide}>
-                <div style={{ fontFamily: `${TITLE_FONT}, Georgia, serif`, fontSize: 76, fontWeight: 600, lineHeight: 1.08, letterSpacing: -0.5, textWrap: 'balance' }}>
-                  {clip.title}
+                <div
+                  style={{
+                    fontFamily: `${TITLE_FONT}, Georgia, serif`,
+                    fontSize: centered ? hook.fontSize : 76,
+                    fontWeight: 600,
+                    lineHeight: 1.08,
+                    letterSpacing: -0.5,
+                    textWrap: 'balance',
+                  }}
+                >
+                  {centered ? <TitleLines lines={hook.lines} /> : clip.title}
                 </div>
               </MaskReveal>
             ) : null}

@@ -7,10 +7,12 @@ import {
   BODY_FONT,
   ClipVideo,
   FALLBACK_STACK,
+  STRONG_TEXT_SHADOW,
   Scrim,
-  TEXT_SHADOW,
   TITLE_FONT,
+  TitleLines,
   effectiveLayout,
+  fitTwoLines,
   guardPrice,
   layoutBox,
   readableOn,
@@ -25,6 +27,9 @@ const UrbanScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> 
   const subtitle = guardPrice(clip.subtitle, props.brandConfig);
   const hasText = clip.layout !== 'clean_no_text' && Boolean(clip.title || subtitle);
   const layout = effectiveLayout(clip.layout);
+  const centered = layout === 'center_bold';
+  // Montserrat 800 en mayúsculas: ~0.68 em por carácter (medido ~0.65). Dos líneas como máximo.
+  const hook = fitTwoLines(clip.title.toUpperCase(), { base: 96, min: 60, charEm: 0.68 });
 
   const titleIn = spring({ frame: frame - delay, fps, config: { damping: 11, stiffness: 220, mass: 0.6 } });
   const pillIn = spring({ frame: frame - delay - (clip.animation === 'staggered' ? 10 : 5), fps, config: { damping: 12, stiffness: 200 } });
@@ -36,33 +41,33 @@ const UrbanScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> 
       <ClipVideo src={clip.src} zoomTo={1.03} punchFrames={punchFrames} label={`CLIP ${index + 1}`} />
       {hasText ? (
         <>
-          <Scrim layout={layout} opacity={veil} />
+          <Scrim layout={layout} opacity={veil} strength="strong" />
           <div style={{ position: 'absolute', display: 'flex', flexDirection: 'column', gap: 22, ...layoutBox(layout) }}>
             {clip.title ? (
               <div
                 style={{
                   fontFamily: `${TITLE_FONT}, ${FALLBACK_STACK}`,
-                  fontSize: 84,
+                  fontSize: centered ? hook.fontSize : 84,
                   fontWeight: 800,
-                  lineHeight: 1.02,
+                  lineHeight: centered ? 1.04 : 1.02,
                   letterSpacing: -0.5,
                   textTransform: 'uppercase',
                   textWrap: 'balance',
                   color: '#fff',
-                  textShadow: TEXT_SHADOW,
+                  textShadow: STRONG_TEXT_SHADOW,
                   opacity: titleIn,
                   transform: fromSide
                     ? `translateX(${(1 - titleIn) * -90}px)`
                     : `translateY(${(1 - titleIn) * (clip.animation === 'slide_up' ? 60 : 30)}px) scale(${0.85 + 0.15 * titleIn})`,
                 }}
               >
-                {clip.title}
+                {centered ? <TitleLines lines={hook.lines} /> : clip.title}
               </div>
             ) : null}
             {subtitle ? (
               <div
                 style={{
-                  alignSelf: layout === 'center_bold' ? 'center' : 'flex-start',
+                  alignSelf: centered ? 'center' : layout === 'top_badge' ? 'flex-end' : 'flex-start',
                   padding: '12px 30px',
                   borderRadius: 999,
                   backgroundColor: badge,

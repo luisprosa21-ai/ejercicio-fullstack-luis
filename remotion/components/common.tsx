@@ -165,27 +165,95 @@ export function readableOn(hex: string): string {
 
 /** Sombra sutil común a todos los textos sobre vídeo (el scrim hace el trabajo pesado). */
 export const TEXT_SHADOW = '0 2px 10px rgba(0,0,0,0.35), 0 1px 2px rgba(0,0,0,0.25)';
+/** Titulares blancos que pueden caer sobre paredes blancas o techos iluminados (urban, warm). */
+export const STRONG_TEXT_SHADOW = '0 2px 12px rgba(0,0,0,0.65), 0 1px 3px rgba(0,0,0,0.35)';
 
-/** Scrim obligatorio detrás de cualquier texto visible, según dónde se coloca el bloque. */
-export function scrimFor(layout: ReelClip['layout']): string {
-  if (layout === 'top_badge') return 'linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0) 35%)';
-  if (layout === 'lower_third_left') return 'linear-gradient(to top, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.18) 32%, rgba(0,0,0,0) 55%)';
+/**
+ * Scrim obligatorio detrás de cualquier texto visible, según dónde se coloca el bloque. "strong" (urban
+ * y warm, con titulares blancos que caen sobre paredes y techos claros) sube un poco la opacidad del
+ * lower third y del badge superior sin oscurecer el resto de la imagen.
+ */
+export function scrimFor(layout: ReelClip['layout'], strength: 'normal' | 'strong' = 'normal'): string {
+  const strong = strength === 'strong';
+  if (layout === 'top_badge') {
+    return strong
+      ? 'linear-gradient(to bottom, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.34) 30%, rgba(0,0,0,0) 50%)'
+      : 'linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, rgba(0,0,0,0.28) 28%, rgba(0,0,0,0) 48%)';
+  }
+  if (layout === 'lower_third_left') {
+    return strong
+      ? 'linear-gradient(to top, rgba(0,0,0,0.66) 0%, rgba(0,0,0,0.30) 34%, rgba(0,0,0,0) 56%)'
+      : 'linear-gradient(to top, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.18) 32%, rgba(0,0,0,0) 55%)';
+  }
   return 'radial-gradient(circle, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 65%)';
 }
 
-export const Scrim: React.FC<{ layout: ReelClip['layout']; opacity: number }> = ({ layout, opacity }) => (
-  <AbsoluteFill style={{ opacity, background: scrimFor(layout), pointerEvents: 'none' }} />
-);
+export const Scrim: React.FC<{ layout: ReelClip['layout']; opacity: number; strength?: 'normal' | 'strong' }> = ({
+  layout,
+  opacity,
+  strength = 'normal',
+}) => <AbsoluteFill style={{ opacity, background: scrimFor(layout, strength), pointerEvents: 'none' }} />;
 
 /**
- * Caja del bloque de texto según el layout, dentro de las Safe Zones de Reels/TikTok. El lower third
- * respeta el margen inferior (≥ 260 px) y derecho (≥ 140 px) que deja libre la interfaz de la app.
+ * Caja del bloque de texto según el layout, dentro de las Safe Zones de Reels/TikTok:
+ * - top_badge arriba a la DERECHA, alineado a la derecha y sin invadir la columna del logo (arriba a la
+ *   izquierda), para que no compitan;
+ * - lower_third_left a ≥ 260 px del borde inferior y ≥ 140 px del derecho;
+ * - center_bold centrado con un ancho máximo de CENTER_MAX_WIDTH.
  */
 export function layoutBox(layout: ReelClip['layout']): React.CSSProperties {
-  if (layout === 'top_badge') return { top: SAFE.top + 90, left: SAFE.left, right: SAFE.right, alignItems: 'flex-start' };
+  if (layout === 'top_badge') {
+    return { top: SAFE.top + 110, right: SAFE.right, left: SAFE.left + LOGO_COLUMN, alignItems: 'flex-end', textAlign: 'right' };
+  }
   if (layout === 'lower_third_left') return { bottom: LOWER_THIRD.bottom, left: SAFE.left, right: LOWER_THIRD.right, alignItems: 'flex-start' };
   return { top: 0, bottom: 0, left: SAFE.left, right: SAFE.right, justifyContent: 'center', alignItems: 'center', textAlign: 'center' };
 }
+
+/** Ancho que reserva el logo en la esquina superior izquierda (BrandLogo: maxWidth 260 + aire). */
+const LOGO_COLUMN = 120;
+/** Ancho útil del titular centrado (el contenedor center_bold mide 1080 − 80 − 150 = 850 px). */
+export const CENTER_MAX_WIDTH = 840;
+
+/**
+ * Titular centrado en 2 líneas como máximo: si cabe en una línea al cuerpo base, una; si no, se parte
+ * en dos líneas equilibradas por palabras y se reduce el cuerpo hasta que la más larga quepa. Las líneas
+ * van con white-space: nowrap, así que el navegador nunca puede crear una tercera.
+ * charEm: ancho medio de carácter de la fuente en em (conservador, medido sobre los renders).
+ */
+export function fitTwoLines(
+  text: string,
+  opts: { base: number; min: number; charEm: number; maxWidth?: number },
+): { lines: string[]; fontSize: number } {
+  const maxWidth = opts.maxWidth ?? CENTER_MAX_WIDTH;
+  const width = (s: string, size: number) => s.length * opts.charEm * size;
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1 || width(text, opts.base) <= maxWidth) {
+    const size = Math.min(opts.base, Math.floor(maxWidth / Math.max(1, text.length * opts.charEm)));
+    return { lines: [text.trim()], fontSize: Math.max(opts.min, size) };
+  }
+  let best: string[] = [text];
+  let longest = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const pair = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+    const l = Math.max(pair[0].length, pair[1].length);
+    if (l < longest) {
+      longest = l;
+      best = pair;
+    }
+  }
+  const size = Math.min(opts.base, Math.floor(maxWidth / (longest * opts.charEm)));
+  return { lines: best, fontSize: Math.max(opts.min, size) };
+}
+
+export const TitleLines: React.FC<{ lines: string[] }> = ({ lines }) => (
+  <>
+    {lines.map((line, i) => (
+      <span key={i} style={{ display: 'block', whiteSpace: 'nowrap' }}>
+        {line}
+      </span>
+    ))}
+  </>
+);
 
 /** Layout efectivo: "clean_no_text" no pinta texto; para cualquier otro valor desconocido, centrado. */
 export function effectiveLayout(layout: ReelClip['layout']): Exclude<ReelClip['layout'], 'clean_no_text'> {

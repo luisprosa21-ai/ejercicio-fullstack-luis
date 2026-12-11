@@ -6,10 +6,12 @@ import {
   BODY_FONT,
   ClipVideo,
   FALLBACK_STACK,
+  STRONG_TEXT_SHADOW,
   Scrim,
-  TEXT_SHADOW,
   TITLE_FONT,
+  TitleLines,
   effectiveLayout,
+  fitTwoLines,
   guardPrice,
   layoutBox,
   visibleBrandColor,
@@ -30,6 +32,9 @@ const WarmScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> =
   const hasText = clip.layout !== 'clean_no_text' && Boolean(clip.title || subtitle);
   const layout = effectiveLayout(clip.layout);
   const centered = layout === 'center_bold';
+  const right = layout === 'top_badge';
+  // Cormorant Garamond 600: ~0.5 em por carácter. Dos líneas como máximo.
+  const hook = fitTwoLines(clip.title, { base: 92, min: 64, charEm: 0.5 });
   const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease } as const;
 
   const scrim = interpolate(frame, [delay, delay + 12], [0, 1], clamp);
@@ -42,13 +47,13 @@ const WarmScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> =
   const accent = visibleBrandColor(props.brandConfig);
 
   const texts = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: centered ? 'center' : 'flex-start' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: centered ? 'center' : right ? 'flex-end' : 'flex-start' }}>
       {centered ? <div style={{ width: `${line * 0.9}px`, height: 2, backgroundColor: accent, opacity: 0.9, marginBottom: 6 }} /> : null}
       {clip.title ? (
         <div
           style={{
             fontFamily: `${TITLE_FONT}, Georgia, serif`,
-            fontSize: centered ? 84 : 74,
+            fontSize: centered ? hook.fontSize : 74,
             fontWeight: 600,
             lineHeight: 1.05,
             letterSpacing: -0.3,
@@ -57,7 +62,7 @@ const WarmScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> =
             transform: shift(titleP),
           }}
         >
-          {clip.title}
+          {centered ? <TitleLines lines={hook.lines} /> : clip.title}
         </div>
       ) : null}
       {subtitle ? (
@@ -83,12 +88,13 @@ const WarmScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> =
       <ClipVideo src={clip.src} zoomTo={1.03} punchFrames={punchFrames} label={`CLIP ${index + 1}`} />
       {hasText ? (
         <>
-          <Scrim layout={layout} opacity={scrim} />
-          <div style={{ position: 'absolute', display: 'flex', color: '#fff', textShadow: TEXT_SHADOW, ...layoutBox(layout) }}>
+          <Scrim layout={layout} opacity={scrim} strength="strong" />
+          <div style={{ position: 'absolute', display: 'flex', color: '#fff', textShadow: STRONG_TEXT_SHADOW, ...layoutBox(layout), ...(right ? { justifyContent: 'flex-end' } : {}) }}>
             {centered ? (
               texts
             ) : (
-              <div style={{ display: 'flex', gap: 26 }}>
+              // En el badge superior derecho la línea va a la derecha del texto.
+              <div style={{ display: 'flex', gap: 26, flexDirection: right ? 'row-reverse' : 'row' }}>
                 {/* Línea lateral sutil: 3 px, crece de arriba abajo. */}
                 <div style={{ width: 3, alignSelf: 'stretch', display: 'flex', alignItems: 'flex-start' }}>
                   <div style={{ width: '100%', height: `${line}%`, borderRadius: 2, backgroundColor: accent, opacity: 0.9 }} />
