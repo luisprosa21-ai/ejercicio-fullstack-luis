@@ -570,7 +570,8 @@
         art.innerHTML = '<span>Dirección</span><span></span>';
         art.lastChild.textContent =
           `Estilo ${s.art.visual_style}${s.art.forced_style ? ' (elegido)' : ''} · hook ${s.art.hook_variant} · música ${s.art.music_mood}` +
-          `${s.art.music ? ` (${s.art.music})` : ''} · motor ${s.art.engine}`;
+          `${s.art.music ? ` (${s.art.music})` : ''} · motor ${s.art.engine}` +
+          `${s.art.music_reason ? ` — ${s.art.music_reason}` : ''}`;
         items.unshift(art);
       }
       const end = document.createElement('li');

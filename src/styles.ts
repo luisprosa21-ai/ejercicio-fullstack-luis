@@ -23,13 +23,19 @@ export interface VisualStyle {
   id: VisualStyleId;
   /** Descripción para el prompt de gpt-5.4. */
   brief: string;
-  clipDuration: { min: number; max: number };
+  /**
+   * Límites ESTRICTOS de duración por clip (segundos; ×30 = fotogramas). hookMax: máximo del clip 1.
+   * Los impone sanitizeClips aunque el modelo no los respete.
+   */
+  clipDuration: { min: number; max: number; hookMax: number };
   grade: string;
   transitions: readonly Transition[];
   /** Transición que sustituye a una inválida cuando hay cambio de estancia. */
   defaultTransition: XfadeTransition;
-  /** Transición hacia la end card. */
-  endTransition: XfadeTransition;
+  /** Transición hacia la end card ("cut" en urban: su end card ya entra animada). */
+  endTransition: Transition;
+  /** Máximo de transiciones animadas en todo el reel (nunca dos seguidas). Sin valor: sin límite. */
+  maxAnimatedTransitions?: number;
   xfadeDuration: number;
   defaultAnimation: TextAnimation;
   defaultMood: MusicMood;
@@ -48,7 +54,7 @@ export const STYLES: Record<VisualStyleId, VisualStyle> = {
   editorial_luxury: {
     id: 'editorial_luxury',
     brief: 'Chalets, áticos y gama alta. Ritmo pausado, etalonaje cálido y elegante, tipografía editorial.',
-    clipDuration: { min: 3.2, max: 4.5 },
+    clipDuration: { min: 2.5, max: 4.0, hookMax: 3.0 },
     grade: 'eq=contrast=1.05:brightness=0.01:saturation=1.06',
     transitions: ['cut', 'fade', 'dissolve'],
     defaultTransition: 'dissolve',
@@ -64,11 +70,13 @@ export const STYLES: Record<VisualStyleId, VisualStyle> = {
   urban_dynamic: {
     id: 'urban_dynamic',
     brief: 'Alquileres y pisos para público joven. Ritmo ágil, color vivo, titulares Bold en mayúsculas.',
-    clipDuration: { min: 1.8, max: 2.4 },
+    clipDuration: { min: 1.5, max: 2.8, hookMax: 3.0 },
     grade: 'eq=contrast=1.08:brightness=0.02:saturation=1.14',
-    transitions: ['cut', 'smoothleft', 'slideleft'],
-    defaultTransition: 'smoothleft',
-    endTransition: 'slideleft',
+    // Mayoría de cortes secos; como mucho 2 slides en todo el reel y nunca seguidos.
+    transitions: ['cut', 'slideleft'],
+    defaultTransition: 'slideleft',
+    endTransition: 'cut',
+    maxAnimatedTransitions: 2,
     xfadeDuration: 0.2,
     defaultAnimation: 'slide_up',
     defaultMood: 'upbeat_modern',
@@ -80,11 +88,12 @@ export const STYLES: Record<VisualStyleId, VisualStyle> = {
   warm_minimal: {
     id: 'warm_minimal',
     brief: 'Viviendas familiares y luminosas. Ritmo equilibrado, imagen luminosa y limpia, línea vertical de acento.',
-    clipDuration: { min: 2.5, max: 3.3 },
+    clipDuration: { min: 2.0, max: 3.5, hookMax: 3.0 },
     grade: 'eq=contrast=1.04:brightness=0.03:saturation=1.08',
-    transitions: ['cut', 'dissolve', 'fadewhite'],
-    defaultTransition: 'dissolve',
-    endTransition: 'fadewhite',
+    // Sin wipes: solo corte o fundido corto (9 fotogramas).
+    transitions: ['cut', 'fade'],
+    defaultTransition: 'fade',
+    endTransition: 'fade',
     xfadeDuration: 0.3,
     defaultAnimation: 'fade_in',
     defaultMood: 'warm_acoustic',
@@ -96,11 +105,13 @@ export const STYLES: Record<VisualStyleId, VisualStyle> = {
   bold_showcase: {
     id: 'bold_showcase',
     brief: 'Oportunidades, reformas e inversión. Ritmo directo, imagen nítida, mensajes contundentes.',
-    clipDuration: { min: 2.0, max: 2.6 },
+    // Comparte plantilla con urban_dynamic en Remotion: mismos límites de ritmo y de transiciones.
+    clipDuration: { min: 1.5, max: 2.8, hookMax: 3.0 },
     grade: 'eq=contrast=1.07:brightness=0.02:saturation=1.10',
     transitions: ['cut', 'wipeleft', 'fade'],
     defaultTransition: 'wipeleft',
-    endTransition: 'fade',
+    endTransition: 'cut',
+    maxAnimatedTransitions: 2,
     xfadeDuration: 0.25,
     defaultAnimation: 'staggered',
     defaultMood: 'upbeat_modern',
@@ -112,6 +123,7 @@ export const STYLES: Record<VisualStyleId, VisualStyle> = {
 };
 
 export const DEFAULT_STYLE: VisualStyleId = 'warm_minimal';
+export const CLEAN_AFTER_HOOK_MAX = 3.0;
 
 export function getStyle(id: unknown): VisualStyle {
   return STYLES[isVisualStyle(id) ? id : DEFAULT_STYLE];
@@ -143,7 +155,11 @@ export interface ArtClip {
   caption: string;
   importance?: 'hero' | 'standard' | string;
   block?: string;
+  /** Estancia concreta (salón, cocina, dormitorio principal, terraza...). */
+  room?: string;
   continuous_shot?: boolean;
+  /** El plano acaba en un giro brusco de cámara: el validador recorta sus últimos 0.4 s. */
+  ends_on_turn?: boolean;
   subtitle_detail?: string;
   transition_in?: Transition | string;
   text_layout?: TextLayout | string;
@@ -162,7 +178,9 @@ export interface SanitizedClip {
   caption: string;
   importance: 'hero' | 'standard';
   block: string;
+  room: string;
   continuous_shot: boolean;
+  ends_on_turn: boolean;
   subtitle_detail: string;
   transition_in: Transition;
   text_layout: TextLayout;
@@ -194,7 +212,9 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     caption: clip.caption ?? '',
     importance: clip.importance === 'hero' ? 'hero' : 'standard',
     block: (clip.block ?? '').trim(),
+    room: (clip.room ?? '').trim(),
     continuous_shot: clip.continuous_shot === true,
+    ends_on_turn: clip.ends_on_turn === true,
     subtitle_detail: (clip.subtitle_detail ?? '').trim(),
     transition_in: sanitizeTransition(style, clip.transition_in, i),
     text_layout: isTextLayout(clip.text_layout) ? clip.text_layout : style.layoutCycle[i % style.layoutCycle.length],
@@ -211,6 +231,16 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     if (!prev || !cur) continue;
     if (prev === cur) out[i].transition_in = 'cut';
     else if (out[i].transition_in === 'cut') out[i].transition_in = style.defaultTransition;
+  }
+
+  // Tope de transiciones animadas (urban): se conservan las primeras y nunca dos seguidas; el resto, corte.
+  if (style.maxAnimatedTransitions !== undefined) {
+    let used = 0;
+    for (let i = 1; i < out.length; i++) {
+      if (out[i].transition_in === 'cut') continue;
+      if (used >= style.maxAnimatedTransitions || out[i - 1].transition_in !== 'cut') out[i].transition_in = 'cut';
+      else used++;
+    }
   }
 
   if (out.length >= 3) {
@@ -234,6 +264,12 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     if (layout !== 'clean_no_text' && layout === out[i - 1].text_layout && layout === out[i - 2].text_layout) {
       out[i].text_layout = style.layoutCycle.find((l) => l !== layout) ?? 'center_bold';
     }
+  }
+
+  // Anti-monotonía: un plano limpio justo después del hook no puede durar más de 3 s (90 fotogramas).
+  const afterHook = out[1];
+  if (afterHook?.text_layout === 'clean_no_text' && afterHook.end_sec - afterHook.start_sec > CLEAN_AFTER_HOOK_MAX) {
+    afterHook.end_sec = Math.round((afterHook.start_sec + CLEAN_AFTER_HOOK_MAX) * 100) / 100;
   }
 
   for (const clip of out) {
@@ -264,6 +300,11 @@ function normalizeBlock(block: string): string {
 export function describeStylesForPrompt(): string {
   return VISUAL_STYLES.map((id) => {
     const s = STYLES[id];
-    return `- "${id}": ${s.brief} Transiciones permitidas: ${s.transitions.map((t) => `"${t}"`).join(', ')}.`;
+    const limit = s.maxAnimatedTransitions !== undefined ? ` Como máximo ${s.maxAnimatedTransitions} transiciones animadas en todo el reel, nunca dos seguidas; el resto "cut".` : '';
+    return (
+      `- "${id}": ${s.brief} Duración por clip ${s.clipDuration.min}–${s.clipDuration.max} s ` +
+      `(${Math.round(s.clipDuration.min * 30)}–${Math.round(s.clipDuration.max * 30)} fotogramas; el hook hasta ${s.clipDuration.hookMax} s). ` +
+      `Transiciones permitidas: ${s.transitions.map((t) => `"${t}"`).join(', ')}.${limit}`
+    );
   }).join('\n');
 }

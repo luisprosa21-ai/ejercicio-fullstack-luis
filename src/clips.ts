@@ -19,6 +19,10 @@ export const CONTINUOUS_MAX_SEC = 6.5;
 export const MERGE = { maxGapSec: 1.2, maxSpanSec: 7.0 };
 
 export const TOTAL_DURATION = { min: 25, max: 38 };
+/** Máximo acumulado en una misma estancia en clips consecutivos (120 fotogramas a 30 fps). */
+export const SAME_ROOM_MAX_SEC = 4.0;
+/** Recorte del final de un clip que acaba en un giro brusco de cámara hacia puerta o pared. */
+export const TURN_TRIM_SEC = 0.4;
 export const MAX_OVERLAP_SEC = 0.3;
 export const MIN_CLIP_SEC = 1.5;
 export const MAX_CLIPS = 12;
@@ -30,7 +34,18 @@ export interface ClipLike {
   importance?: Importance | string;
   /** Bloque comercial (Zona social, Exterior, Cocina, Zona privada...). */
   block?: string;
+  /** Estancia concreta; limita el tiempo acumulado en la misma estancia en clips seguidos. */
+  room?: string;
   continuous_shot?: boolean;
+  /** El plano termina con un giro brusco de cámara (hacia puerta/pared): se recortan sus últimos 0.4 s. */
+  ends_on_turn?: boolean;
+}
+
+/** Límites estrictos de duración por estilo visual (segundos). Si se pasan, sustituyen a importancia/plano secuencia. */
+export interface DurationLimits {
+  min: number;
+  max: number;
+  hookMax: number;
 }
 
 export interface InventoryItem {
@@ -53,18 +68,29 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 const len = (c: { start_sec: number; end_sec: number }) => c.end_sec - c.start_sec;
 const overlap = (a: ClipLike, b: ClipLike) => Math.min(a.end_sec, b.end_sec) - Math.max(a.start_sec, b.start_sec);
 
-/** Rango de duración de un clip: hook, plano secuencia o el de su importancia. */
-function rangeFor(clip: ClipLike, isHook: boolean): { min: number; max: number } {
+/** Rango de duración de un clip: límites del estilo si los hay; si no, hook, plano secuencia o importancia. */
+function rangeFor(clip: ClipLike, isHook: boolean, limits?: DurationLimits): { min: number; max: number } {
+  if (limits) {
+    return isHook ? { min: Math.max(limits.min, HOOK_DURATION.min), max: limits.hookMax } : { min: limits.min, max: limits.max };
+  }
   if (isHook) return HOOK_DURATION;
   const base = IMPORTANCE_DURATION[importanceOf(clip)];
   return clip.continuous_shot ? { min: base.min, max: Math.max(base.max, CONTINUOUS_MAX_SEC) } : base;
 }
 
-/** Ajusta la duración a su rango, desplazando el inicio si choca con el final del vídeo. */
-function fitLength<T extends ClipLike>(clip: T, duration: number, isHook = false): T {
-  const range = rangeFor(clip, isHook);
+/**
+ * Ajusta la duración a su rango, desplazando el inicio si choca con el final del vídeo. Un clip que
+ * acaba en giro se alarga hacia atrás (nunca hacia el giro) y se recorta por delante si sobra.
+ */
+function fitLength<T extends ClipLike>(clip: T, duration: number, isHook = false, limits?: DurationLimits): T {
+  const range = rangeFor(clip, isHook, limits);
   let { start_sec: start, end_sec: end } = clip;
   const target = Math.min(Math.max(end - start, range.min), range.max);
+  if (clip.ends_on_turn) {
+    start = Math.max(0, end - target);
+    end = start + target;
+    return { ...clip, start_sec: round2(start), end_sec: round2(Math.min(end, duration)) };
+  }
   end = start + target;
   if (end > duration) {
     end = duration;
@@ -100,6 +126,8 @@ export interface SanitizeOptions {
   inventory?: InventoryItem[];
   /** Plantilla para clips añadidos por cobertura de inventario. */
   makeClip?: (item: InventoryItem) => Partial<ClipLike>;
+  /** Límites del estilo visual (styles.ts → clipDuration). */
+  durations?: DurationLimits;
 }
 
 export interface SanitizeResult<T extends ClipLike> {
@@ -110,8 +138,10 @@ export interface SanitizeResult<T extends ClipLike> {
 
 export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, options: SanitizeOptions = {}): SanitizeResult<T> {
   const accepted: T[] = [];
+  const limits = options.durations;
+  const maxSpan = limits ? Math.min(MERGE.maxSpanSec, limits.max) : MERGE.maxSpanSec;
 
-  // 1) Normalizar, ajustar duración por importancia y eliminar solapes > 0.3 s.
+  // 1) Normalizar, recortar giros finales, ajustar duración (estilo o importancia) y eliminar solapes > 0.3 s.
   for (const raw of input) {
     let start = Number(raw.start_sec);
     let end = Number(raw.end_sec);
@@ -120,7 +150,8 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     if (start >= duration - MIN_CLIP_SEC / 2) continue; // apunta fuera del vídeo: mejor descartar que repetir el final
     start = Math.min(Math.max(0, start), duration);
     end = Math.min(Math.max(0, end), duration);
-    const fitted = fitLength({ ...raw, importance: importanceOf(raw), start_sec: start, end_sec: end }, duration, accepted.length === 0);
+    if (raw.ends_on_turn && end - start > TURN_TRIM_SEC + MIN_CLIP_SEC / 2) end -= TURN_TRIM_SEC;
+    const fitted = fitLength({ ...raw, importance: importanceOf(raw), start_sec: start, end_sec: end }, duration, accepted.length === 0, limits);
     const trimmed = trimAgainst(fitted, accepted);
     if (trimmed && accepted.length < MAX_CLIPS) accepted.push(trimmed);
   }
@@ -133,7 +164,7 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     const next = accepted[i + 1];
     const gap = next.start_sec - cur.end_sec;
     const span = next.end_sec - cur.start_sec;
-    if (gap >= -MAX_OVERLAP_SEC && gap <= MERGE.maxGapSec && span <= MERGE.maxSpanSec) {
+    if (gap >= -MAX_OVERLAP_SEC && gap <= MERGE.maxGapSec && span <= maxSpan) {
       accepted[i] = {
         ...cur,
         end_sec: round2(next.end_sec),
@@ -141,6 +172,8 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
         continuous_shot: true,
         caption: cur.caption || next.caption,
         block: cur.block || next.block,
+        room: cur.room || next.room,
+        ends_on_turn: next.ends_on_turn,
       };
       accepted.splice(i + 1, 1);
     } else {
@@ -158,10 +191,12 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
       continue;
     }
     const importance: Importance = item.hero ? 'hero' : 'standard';
-    const target = IMPORTANCE_DURATION[importance].min + 0.5;
+    const target = limits ? (limits.min + limits.max) / 2 : IMPORTANCE_DURATION[importance].min + 0.5;
     const draft = fitLength(
       { caption: '', ...options.makeClip?.(item), importance, start_sec: Math.max(0, t - target / 2), end_sec: t + target / 2 } as unknown as T,
       duration,
+      false,
+      limits,
     );
     const added = trimAgainst(draft, accepted);
     if (added && covers(added, t)) {
@@ -181,7 +216,7 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
   const protectedTimes = coverage.filter((c) => c.status !== 'missing').map((c) => c.timestamp_sec);
   const total = () => accepted.reduce((s, c) => s + len(c), 0);
   for (const importance of ['standard', 'hero'] as const) {
-    const floor = IMPORTANCE_DURATION[importance].min;
+    const floor = limits?.min ?? IMPORTANCE_DURATION[importance].min;
     for (let i = accepted.length - 1; i >= 0 && total() > TOTAL_DURATION.max; i--) {
       const c = accepted[i];
       if (importanceOf(c) !== importance) continue;
@@ -199,9 +234,49 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     if (importanceOf(c) === 'standard' && !protectedTimes.some((t) => covers(c, t))) accepted.splice(i, 1);
   }
 
+  // 3b) Anti-monotonía: como mucho 4 s (120 fotogramas) seguidos en la misma estancia. Se acortan los
+  //     clips del tramo (sin bajar del mínimo del estilo) y, si no basta, se descartan los que no protegen
+  //     un atractivo del inventario.
+  limitSameRoom(accepted, limits?.min ?? MIN_CLIP_SEC, protectedTimes);
+
   // 4) Red de seguridad: con menos de 3 clips válidos se reparte el vídeo uniformemente.
-  const clips = accepted.length >= 3 || (duration < 8 && accepted.length >= 1) ? accepted : fallbackClips(input, duration);
+  const clips = accepted.length >= 3 || (duration < 8 && accepted.length >= 1) ? accepted : fallbackClips(input, duration, limits);
   return { clips, coverage, totalSec: round2(clips.reduce((s, c) => s + len(c), 0)) };
+}
+
+export function normalizeRoom(room: string | undefined): string {
+  return (room ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function limitSameRoom(clips: ClipLike[], floor: number, protectedTimes: number[]): void {
+  for (let i = 1; i < clips.length; ) {
+    const room = normalizeRoom(clips[i].room);
+    let j = i;
+    while (room && j + 1 < clips.length && normalizeRoom(clips[j + 1].room) === room) j++;
+    if (j > i) {
+      const run = () => clips.slice(i, j + 1).reduce((s, c) => s + len(c), 0);
+      for (let k = j; k >= i && run() > SAME_ROOM_MAX_SEC + 0.01; k--) {
+        const shrink = Math.min(run() - SAME_ROOM_MAX_SEC, len(clips[k]) - floor);
+        if (shrink > 0) {
+          const c = clips[k];
+          const keepsEnd = protectedTimes.some((t) => covers(c, t) && t > c.start_sec + len(c) / 2) || c.ends_on_turn;
+          clips[k] = keepsEnd ? { ...c, start_sec: round2(c.start_sec + shrink) } : { ...c, end_sec: round2(c.end_sec - shrink) };
+        }
+      }
+      for (let k = j; k > i && run() > SAME_ROOM_MAX_SEC + 0.01; k--) {
+        if (!protectedTimes.some((t) => covers(clips[k], t))) {
+          clips.splice(k, 1);
+          j--;
+        }
+      }
+    }
+    i = j + 1;
+  }
 }
 
 /**
@@ -226,14 +301,15 @@ function insertionIndex(clips: ClipLike[], t: number, importance: Importance): n
   return end + 1;
 }
 
-function fallbackClips<T extends ClipLike>(original: T[], duration: number): T[] {
+function fallbackClips<T extends ClipLike>(original: T[], duration: number, limits?: DurationLimits): T[] {
   const pattern: Importance[] = ['hero', 'standard', 'standard', 'hero', 'standard', 'standard', 'hero', 'standard'];
   const target = 3;
   const count = Math.max(1, Math.min(pattern.length, Math.floor(duration / target)));
   const slot = duration / count;
   return Array.from({ length: count }, (_, i) => {
     const importance = pattern[i];
-    const l = Math.min(slot, IMPORTANCE_DURATION[importance].max, Math.max(IMPORTANCE_DURATION[importance].min, slot * 0.8));
+    const range = limits ?? IMPORTANCE_DURATION[importance];
+    const l = Math.min(slot, range.max, Math.max(range.min, slot * 0.8));
     const start = i * slot + (slot - l) / 2;
     return { ...(original[i] ?? { caption: '' }), importance, start_sec: round2(start), end_sec: round2(start + l) } as T;
   });

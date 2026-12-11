@@ -1,4 +1,5 @@
 import { buildDetailsLine, type PropertyData, type ReelPlan } from './openai.service';
+import { tracksForStyle } from './config/musicCatalog';
 import { STYLES, sanitizeArtDirection, type HookVariant, type VisualStyleId } from './styles';
 
 /**
@@ -93,7 +94,9 @@ export function buildDemoPlan(propertyInfo: string, videoDuration: number): Reel
   // Patrón hero/standard hasta ~28 s (objetivo 25–38 s), repartido uniformemente por el vídeo
   // ignorando el 5% inicial y final, donde suelen estar los arranques y paradas de grabación.
   const pattern: Array<'hero' | 'standard'> = ['hero', 'standard', 'standard', 'hero', 'standard', 'standard', 'hero', 'standard', 'standard', 'hero'];
-  const lengthOf = (imp: 'hero' | 'standard') => (imp === 'hero' ? 4.2 : 2.5);
+  // Duraciones dentro de los límites estrictos de la familia (el render los vuelve a imponer).
+  const limits = style.clipDuration;
+  const lengthOf = (imp: 'hero' | 'standard') => (imp === 'hero' ? limits.max : Math.round(((limits.min + limits.max) / 2) * 100) / 100);
   const start = videoDuration * 0.05;
   const usable = videoDuration * 0.9;
   const chosen: Array<'hero' | 'standard'> = [];
@@ -135,6 +138,9 @@ export function buildDemoPlan(propertyInfo: string, videoDuration: number): Reel
     property,
     visual_highlights: [],
     ...art,
+    // Sin IA: la primera pista disponible del estilo (resolveMusicFile cae al fallback si no hay ninguna).
+    selected_music_id: tracksForStyle(style.id)[0]?.id ?? '',
+    music_reason: 'Modo demo: primera pista del catálogo para este estilo.',
     hook_title: headline || 'Descubre este inmueble',
     end_card: {
       headline: headline || 'Tu próximo hogar',

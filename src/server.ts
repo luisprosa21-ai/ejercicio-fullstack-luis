@@ -1,5 +1,6 @@
 // Debe ir primero: carga .env antes de que los servicios lean sus variables (RENDER_ENGINE, etc.).
 import { envFileStatus, onEnvReload } from './env';
+import { MUSIC_CATALOG, isTrackAvailable, tracksForStyle, uncataloguedTracks } from './config/musicCatalog';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -52,7 +53,7 @@ interface JobSummary {
     text_layout: string;
     text_animation: string;
   }>;
-  art: { visual_style: string; hook_variant: string; music_mood: string; engine: string; music: string | null; forced_style: string | null };
+  art: { visual_style: string; hook_variant: string; music_mood: string; engine: string; music: string | null; music_id: string | null; music_selected: string | null; music_reason: string | null; forced_style: string | null };
   coverage: CoverageReport[];
   engine_warning: string | null;
   duration: number;
@@ -158,7 +159,11 @@ async function runPipeline(
     } else {
       updateJob(jobId, { progress: 30, step: 'Generando plan demo (sin IA)' });
       plan = applyBrandToPlan(buildDemoPlan(propertyInfo, info.duration), brand);
-      if (forcedStyle) plan.visual_style = forcedStyle;
+      if (forcedStyle && plan.visual_style !== forcedStyle) {
+        plan.visual_style = forcedStyle;
+        // La pista del demo se eligió para su estilo: con estilo forzado, la primera del estilo elegido.
+        plan.selected_music_id = tracksForStyle(forcedStyle)[0]?.id ?? '';
+      }
       usage = { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, total_tokens: 0, strategy: 'demo' };
     }
 
@@ -214,7 +219,15 @@ async function runPipeline(
         hook_title: plan.hook_title,
         end_card: plan.end_card,
         clips: result.clips,
-        art: { ...result.art, engine, music: result.music, forced_style: forcedStyle },
+        art: {
+          ...result.art,
+          engine,
+          music: result.music,
+          music_id: result.musicId,
+          music_selected: plan.selected_music_id || null,
+          music_reason: plan.music_reason || null,
+          forced_style: forcedStyle,
+        },
         coverage: result.coverage,
         ai,
         engine_warning: engineWarning,
@@ -262,7 +275,7 @@ renderAssets.use((req, res, next) => {
 renderAssets.get('/job/:jobId/:file', (req, res) => {
   const { jobId, file } = req.params;
   const full = path.join(TMP_ROOT, jobId, file);
-  if (!UUID_RE.test(jobId) || !/^rclip_\d+\.mp4$/.test(file) || !existsSync(full)) {
+  if (!UUID_RE.test(jobId) || !/^(rclip_\d+\.mp4|endcard_bg\.jpg)$/.test(file) || !existsSync(full)) {
     res.status(404).end();
     return;
   }
@@ -429,6 +442,11 @@ function logConfig(when: string): void {
   );
   if (ai.warning) console.warn(`[config] ${ai.warning}`);
   if (engine.warning) console.warn(`[config] ${engine.warning}`);
+  const tracks = MUSIC_CATALOG.filter((t) => t.id !== 'default_fallback');
+  const ready = tracks.filter(isTrackAvailable).length;
+  console.log(`[config] Música: ${ready}/${tracks.length} pistas del catálogo en assets/music/${ready < tracks.length ? ' (las que faltan caen a otra del estilo o a assets/music.mp3)' : ''}`);
+  const stray = uncataloguedTracks();
+  if (stray.length) console.warn(`[config] Pistas en assets/music/ sin registrar en src/config/musicCatalog.ts: ${stray.join(', ')}`);
 }
 
 onEnvReload(() => logConfig('.env modificado, aplicado a los siguientes trabajos'));

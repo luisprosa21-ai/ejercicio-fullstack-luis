@@ -17,6 +17,7 @@ import {
 } from './styles';
 import { OUT_H, OUT_W, buildTextOverlay, escapeFilterValue, toFfmpegPath, wrapText, type Fonts } from './overlays';
 import { FPS, buildTransitionGraph, planTimeline, type TimelineSegment } from './transitions';
+import { resolveMusicFile } from './config/musicCatalog';
 import { frameTimestamps, sanitizeClips, type CoverageReport, type InventoryItem } from './clips';
 
 export { wrapText } from './overlays';
@@ -76,6 +77,9 @@ export type ClipPlan = ArtClip;
 
 export interface RenderPlan extends ArtDirection {
   value_inventory?: InventoryItem[];
+  /** Pista elegida por la IA en el catálogo (src/config/musicCatalog.ts). */
+  selected_music_id?: string;
+  music_reason?: string;
   hook_title: string;
   clips: ClipPlan[];
   end_card: { headline: string; details_line: string; cta: string };
@@ -185,21 +189,6 @@ function resolveFont(candidates: readonly string[] = ['font.ttf']): string {
 
 export function resolveFonts(style: VisualStyle): Fonts {
   return { title: resolveFont(style.fonts.title), body: resolveFont(style.fonts.body) };
-}
-
-/** Música por estado de ánimo: carpeta con varias pistas (rota al azar) -> archivo único -> música genérica. */
-export function pickMusic(mood: MusicMood): string | null {
-  const dir = path.join(ASSETS_DIR, 'music', mood);
-  try {
-    const tracks = readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.mp3'));
-    if (tracks.length) return path.join(dir, tracks[Math.floor(Math.random() * tracks.length)]);
-  } catch {
-    // la carpeta no existe: siguiente opción
-  }
-  for (const file of [path.join(ASSETS_DIR, 'music', `${mood}.mp3`), path.join(ASSETS_DIR, 'music.mp3')]) {
-    if (existsSync(file)) return file;
-  }
-  return null;
 }
 
 export function baseVideoFilter(info: VideoInfo, width = OUT_W, height = OUT_H): string {
@@ -490,6 +479,8 @@ export interface RenderResult {
   coverage: CoverageReport[];
   hasMusic: boolean;
   music: string | null;
+  /** Id del catálogo musical realmente usado (puede diferir del elegido por la IA si faltaba el archivo). */
+  musicId: string | null;
   logoUsed: boolean;
   art: { visual_style: string; hook_variant: HookVariant; music_mood: MusicMood; engine: 'segments' | 'graph' };
 }
@@ -509,7 +500,7 @@ export async function renderReel(
   const videoInfo = info ?? (await probeVideo(videoPath));
   const style = getStyle(plan.visual_style);
   // El plan se vuelve a sanitizar aquí: el render nunca confía en el origen (IA, demo o tests).
-  const validated = sanitizeClips(plan.clips, videoInfo.duration, { inventory: plan.value_inventory });
+  const validated = sanitizeClips(plan.clips, videoInfo.duration, { inventory: plan.value_inventory, durations: style.clipDuration });
   const art = sanitizeArtDirection(plan, validated.clips);
   const ctx: RenderContext = {
     jobDir: outDir,
@@ -540,7 +531,8 @@ export async function renderReel(
   const timeline = planTimeline(segments);
   const finalDuration = timeline.totalFrames / FPS;
   const outputPath = path.join(outDir, 'reel.mp4');
-  const music = pickMusic(art.music_mood);
+  const musicPick = resolveMusicFile(plan.selected_music_id, style.id);
+  const music = musicPick.file;
   const audioArgs = (musicInput: number) =>
     music
       ? [
@@ -587,6 +579,7 @@ export async function renderReel(
     coverage: validated.coverage,
     hasMusic: music !== null,
     music: music ? path.relative(ASSETS_DIR, music) : null,
+    musicId: musicPick.trackId,
     logoUsed: ctx.logo !== null,
     art: { visual_style: style.id, hook_variant: art.hook_variant, music_mood: art.music_mood, engine: TRANSITION_ENGINE },
   };

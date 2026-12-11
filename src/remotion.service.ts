@@ -4,6 +4,7 @@ import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import type { BrandConfig } from './brand';
 import { sanitizeClips, type CoverageReport } from './clips';
+import { resolveMusicFile } from './config/musicCatalog';
 import { getStyle, sanitizeArtDirection, type SanitizedClip, type VisualStyleId } from './styles';
 import {
   ASSETS_DIR,
@@ -11,7 +12,6 @@ import {
   countFrames,
   encodeArgs,
   ffmpeg,
-  pickMusic,
   probeVideo,
   resolveFonts,
   type RenderPlan,
@@ -66,7 +66,7 @@ export function templateFor(style: VisualStyleId): TemplateId {
 function transitionFor(template: TemplateId, transition: SanitizedClip['transition_in']): ReelTransition {
   if (transition === 'cut') return 'cut';
   if (template === 'urban_dynamic') return 'slide';
-  if (template === 'warm_minimal') return transition === 'fadewhite' || transition === 'wipeleft' ? 'wipe' : 'fade';
+  // warm_minimal: sin wipes; cualquier transición animada es un fundido corto.
   return 'fade';
 }
 
@@ -95,6 +95,28 @@ export function assetUrls(port: number): AssetUrls {
   };
 }
 
+export const END_CARD_BG = 'endcard_bg.jpg';
+
+/**
+ * Fondo de la end card: fotograma central del primer clip hero tras el hook (o del hook). Se extrae a
+ * 540 px de ancho: va desenfocado 18 px, así que la resolución completa solo añadiría peso.
+ */
+async function extractEndCardFrame(files: string[], clips: SanitizedClip[], jobDir: string): Promise<string | null> {
+  if (!files.length) return null;
+  const heroIndex = clips.findIndex((c, i) => i > 0 && c.importance === 'hero');
+  const source = files[heroIndex > 0 ? heroIndex : 0];
+  const clip = clips[heroIndex > 0 ? heroIndex : 0];
+  const mid = Math.max(0, (clip.end_sec - clip.start_sec) / 2);
+  const out = path.join(jobDir, END_CARD_BG);
+  try {
+    await ffmpeg(['-ss', mid.toFixed(2), '-i', source, '-frames:v', '1', '-vf', 'scale=540:-2', '-q:v', '4', out]);
+    return out;
+  } catch (err) {
+    console.warn('[remotion] No se pudo extraer el fondo de la end card; se usa un degradado.', err);
+    return null;
+  }
+}
+
 /** Fase FFmpeg: cada clip validado a 1080x1920, 30 fps, etalonaje ligero y sin audio original. */
 async function preprocessClip(videoPath: string, info: VideoInfo, clip: SanitizedClip, index: number, jobDir: string): Promise<string> {
   const out = path.join(jobDir, `rclip_${index}.mp4`);
@@ -121,6 +143,7 @@ export interface RemotionRenderResult {
   coverage: CoverageReport[];
   hasMusic: boolean;
   music: string | null;
+  musicId: string | null;
   logoUsed: boolean;
   props: ReelProps;
   art: { visual_style: string; hook_variant: string; music_mood: string; engine: 'remotion'; template: TemplateId };
@@ -171,15 +194,17 @@ export async function renderReelWithRemotion(
   const info = options.info ?? (await probeVideo(videoPath));
   const style = getStyle(plan.visual_style);
   const template = templateFor(style.id);
-  const validated = sanitizeClips(plan.clips, info.duration, { inventory: plan.value_inventory });
+  const validated = sanitizeClips(plan.clips, info.duration, { inventory: plan.value_inventory, durations: style.clipDuration });
   const art = sanitizeArtDirection(plan, validated.clips);
   const urls = assetUrls(port);
+  const files: string[] = [];
 
   // Fase 1: FFmpeg
   const clips: ReelClip[] = [];
   for (const [i, clip] of art.clips.entries()) {
     onProgress?.((i / art.clips.length) * 0.3, `Preparando clip ${i + 1} de ${art.clips.length}`);
     const file = await preprocessClip(videoPath, info, clip, i, jobDir);
+    files.push(file);
     clips.push({
       src: urls.jobFile(jobId, path.basename(file)),
       durationInFrames: await countFrames(file),
@@ -192,8 +217,11 @@ export async function renderReelWithRemotion(
     });
   }
 
-  const music = pickMusic(art.music_mood);
+  const music = resolveMusicFile(plan.selected_music_id, style.id);
+  // Solo fuentes propias de la agencia (assets/fonts/...): si no hay, cada plantilla usa su pareja tipográfica.
   const fonts = resolveFonts(style);
+  const customFont = (file: string) => (path.basename(file) === 'font.ttf' || !file.startsWith(ASSETS_DIR) ? null : urls.staticFile(file));
+  const endCardBackground = await extractEndCardFrame(files, art.clips, jobDir);
   const logoUsed = Boolean(brand.logoPath);
   const props: ReelProps = {
     visualStyle: template,
@@ -207,9 +235,14 @@ export async function renderReelWithRemotion(
       ctaText: brand.ctaText,
       showPrice: brand.showPrice,
     },
-    musicUrl: music ? urls.staticFile(music) : null,
-    fonts: { titleUrl: urls.staticFile(fonts.title), bodyUrl: urls.staticFile(fonts.body) },
-    endCard: { headline: plan.end_card.headline, detailsLine: plan.end_card.details_line, cta: plan.end_card.cta },
+    musicUrl: music.file ? urls.staticFile(music.file) : null,
+    fonts: { titleUrl: customFont(fonts.title), bodyUrl: customFont(fonts.body) },
+    endCard: {
+      headline: plan.end_card.headline,
+      detailsLine: plan.end_card.details_line,
+      cta: plan.end_card.cta,
+      backgroundUrl: endCardBackground ? urls.jobFile(jobId, path.basename(endCardBackground)) : null,
+    },
   };
 
   // last-props.json: `npm run studio:last` abre este reel para retocar textos o clips a mano.
@@ -251,8 +284,9 @@ export async function renderReelWithRemotion(
     duration: Math.round((computeDurationInFrames(props) / FPS) * 100) / 100,
     clips: art.clips,
     coverage: validated.coverage,
-    hasMusic: music !== null,
-    music: music ? path.relative(ASSETS_DIR, music) : null,
+    hasMusic: music.file !== null,
+    music: music.file ? path.relative(ASSETS_DIR, music.file) : null,
+    musicId: music.trackId,
     logoUsed,
     props,
     art: { visual_style: style.id, hook_variant: art.hook_variant, music_mood: art.music_mood, engine: 'remotion', template },
