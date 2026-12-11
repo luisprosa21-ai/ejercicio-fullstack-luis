@@ -160,6 +160,8 @@ export interface ArtClip {
   block?: string;
   /** Estancia concreta (salón, cocina, dormitorio principal, terraza...). */
   room?: string;
+  /** living | kitchen | bedroom | bathroom | exterior | other (topes por estancia en src/clips.ts). */
+  room_type?: string;
   continuous_shot?: boolean;
   /** El plano acaba en un giro brusco de cámara: el validador recorta sus últimos 0.4 s. */
   ends_on_turn?: boolean;
@@ -182,6 +184,7 @@ export interface SanitizedClip {
   importance: 'hero' | 'standard';
   block: string;
   room: string;
+  room_type: string;
   continuous_shot: boolean;
   ends_on_turn: boolean;
   subtitle_detail: string;
@@ -224,6 +227,41 @@ function sameRoomText(out: SanitizedClip[], i: number): boolean {
  * sin dos seguidos y repartidos (cada nuevo hueco va lo más lejos posible de los demás); y nunca dos
  * textos seguidos sobre la misma estancia (esta regla prevalece sobre el máximo).
  */
+const hasCopy = (c: SanitizedClip) => Boolean(c.caption.trim() || c.subtitle_detail.trim());
+
+/** Layout con texto para un clip que deja de ser limpio: alterna con el último clip con texto anterior. */
+function alternateTextLayout(out: SanitizedClip[], k: number): TextLayout {
+  for (let j = k - 1; j >= 0; j--) {
+    if (out[j].text_layout !== 'clean_no_text') return out[j].text_layout === 'lower_third_left' ? 'top_badge' : 'lower_third_left';
+  }
+  return 'lower_third_left';
+}
+
+/**
+ * Nunca dos "clean_no_text" seguidos. En cada pareja se devuelve el texto al segundo clip si tiene copy
+ * (título o dato) y no crea dos textos seguidos en la misma estancia; si no, al primero; si ninguno
+ * cumple esa condición, al que tenga copy (esta regla prevalece). Si ninguno tiene copy no hay nada que
+ * rotular: src/clips.ts ya descartó el segundo cuando eran la misma estancia, y el prompt pide
+ * separarlos siempre con un clip con texto.
+ */
+function breakCleanRuns(out: SanitizedClip[]): void {
+  const clean = (k: number) => out[k].text_layout === 'clean_no_text';
+  const textNeighbourSameRoom = (k: number) =>
+    (k - 1 >= 0 && !clean(k - 1) && sameRoomPair(out, k - 1, k)) || (k + 1 < out.length && !clean(k + 1) && sameRoomPair(out, k, k + 1));
+  const give = (k: number) => (out[k].text_layout = alternateTextLayout(out, k));
+  for (let i = 2; i < out.length; i++) {
+    if (!clean(i) || !clean(i - 1)) continue;
+    const order = [i, i - 1].filter((k) => k > 0 && hasCopy(out[k]));
+    const k = order.find((x) => !textNeighbourSameRoom(x)) ?? order[0];
+    if (k !== undefined) give(k);
+  }
+}
+
+function sameRoomPair(out: SanitizedClip[], a: number, b: number): boolean {
+  const room = roomKey(out[a].room);
+  return room !== '' && room === roomKey(out[b].room);
+}
+
 function balanceCleanShots(out: SanitizedClip[], style: VisualStyle): void {
   const { min, max } = cleanShotRange(out.length);
   const length = (i: number) => out[i].end_sec - out[i].start_sec;
@@ -234,7 +272,9 @@ function balanceCleanShots(out: SanitizedClip[], style: VisualStyle): void {
   // 1) Al menos un plano limpio "hero" (el hero más largo o, si no hay, el clip más largo).
   const heroes = indices.filter((i) => out[i].importance === 'hero');
   if (!heroes.some(isClean)) {
-    const pool = heroes.length ? heroes : indices;
+    const free = (i: number) => !isClean(i - 1) && !(i + 1 < out.length && isClean(i + 1));
+    const base = heroes.length ? heroes : indices;
+    const pool = base.some(free) ? base.filter(free) : base;
     out[pool.reduce((a, b) => (length(b) > length(a) ? b : a))].text_layout = 'clean_no_text';
   }
 
@@ -247,9 +287,9 @@ function balanceCleanShots(out: SanitizedClip[], style: VisualStyle): void {
     }
   }
 
-  // 3) Sin dos planos limpios seguidos (salvo los obligatorios) y como mucho "max": se conservan
-  //    primero los obligatorios, luego los hero.
-  for (const i of indices) if (i > 1 && isClean(i) && isClean(i - 1) && !forced.has(i) && !forced.has(i - 1)) withText(i);
+  // 3) Nunca dos planos limpios seguidos y como mucho "max": se conservan primero los obligatorios,
+  //    luego los hero.
+  breakCleanRuns(out);
   const clean = indices.filter(isClean);
   const rank = (i: number) => (forced.has(i) ? 2 : 0) + (out[i].importance === 'hero' ? 1 : 0);
   const keep = [...clean].sort((a, b) => rank(b) - rank(a) || a - b).slice(0, Math.max(max, forced.size));
@@ -281,6 +321,7 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     importance: clip.importance === 'hero' ? 'hero' : 'standard',
     block: (clip.block ?? '').trim(),
     room: (clip.room ?? '').trim(),
+    room_type: (clip.room_type ?? '').trim(),
     continuous_shot: clip.continuous_shot === true,
     ends_on_turn: clip.ends_on_turn === true,
     subtitle_detail: (clip.subtitle_detail ?? '').trim(),
@@ -290,6 +331,9 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
   }));
 
   if (out[0]?.text_layout === 'clean_no_text') out[0].text_layout = 'center_bold';
+  // warm_minimal: el hook va siempre en lower third, para no tapar el punto focal del plano de apertura
+  // (vistas, piscina, fachada, salón) y diferenciarse del titular centrado de urban.
+  if (out[0] && style.id === 'warm_minimal') out[0].text_layout = 'lower_third_left';
 
   // Transiciones con sentido editorial: dentro de un mismo bloque comercial, corte; al cambiar de
   // bloque, la transición animada de la familia. Solo cuando el plan trae bloques.
@@ -322,6 +366,8 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
 
   // La regla de no repetir 3 layouts puede devolver texto a un clip: la de la estancia prevalece.
   for (let i = 1; i < out.length; i++) if (sameRoomText(out, i)) out[i].text_layout = 'clean_no_text';
+  // Y la de no encadenar planos limpios prevalece sobre todas: es la última.
+  breakCleanRuns(out);
 
   // Anti-monotonía: un plano limpio justo después del hook no puede durar más de 3 s (90 fotogramas).
   const afterHook = out[1];
