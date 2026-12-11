@@ -18,12 +18,12 @@ import {
   readableOn,
   visibleBrandColor,
 } from '../components/common';
-import { ReelScaffold, hookTiming } from '../components/Reel';
+import { HOOK_ENTER_FRAMES, ReelScaffold, hookTiming } from '../components/Reel';
 
 const UrbanScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> = ({ clip, index, props }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const { delay, fromSide, punchFrames } = hookTiming(props, index);
+  const { delay, fromSide, punchFrames, fast } = hookTiming(props, index);
   const subtitle = guardPrice(clip.subtitle, props.brandConfig);
   const hasText = clip.layout !== 'clean_no_text' && Boolean(clip.title || subtitle);
   const layout = effectiveLayout(clip.layout);
@@ -31,9 +31,15 @@ const UrbanScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> 
   // Montserrat 800 en mayúsculas: ~0.68 em por carácter (medido ~0.65). Dos líneas como máximo.
   const hook = fitTwoLines(clip.title.toUpperCase(), { base: 96, min: 60, charEm: 0.68 });
 
-  const titleIn = spring({ frame: frame - delay, fps, config: { damping: 11, stiffness: 220, mass: 0.6 } });
-  const pillIn = spring({ frame: frame - delay - (clip.animation === 'staggered' ? 10 : 5), fps, config: { damping: 12, stiffness: 200 } });
-  const veil = interpolate(frame, [delay, delay + 8], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  // Hook: spring sin rebote estirado a 11 fotogramas (titular) y píldora 2 fotogramas detrás, acabando
+  // también en el 11; resto de clips: el spring con rebote de siempre.
+  const titleIn = fast
+    ? spring({ frame, fps, config: { damping: 20, stiffness: 220, mass: 0.6, overshootClamping: true }, durationInFrames: HOOK_ENTER_FRAMES })
+    : spring({ frame: frame - delay, fps, config: { damping: 11, stiffness: 220, mass: 0.6 } });
+  const pillIn = fast
+    ? spring({ frame: frame - 2, fps, config: { damping: 20, stiffness: 200, overshootClamping: true }, durationInFrames: HOOK_ENTER_FRAMES - 2 })
+    : spring({ frame: frame - delay - (clip.animation === 'staggered' ? 10 : 5), fps, config: { damping: 12, stiffness: 200 } });
+  const veil = interpolate(frame, [delay, delay + (fast ? 6 : 8)], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const badge = visibleBrandColor(props.brandConfig);
 
   return (

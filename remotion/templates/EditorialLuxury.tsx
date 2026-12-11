@@ -15,14 +15,19 @@ import {
   guardPrice,
   layoutBox,
 } from '../components/common';
-import { ReelScaffold, hookTiming } from '../components/Reel';
+import { HOOK_ENTER_FRAMES, ReelScaffold, hookTiming } from '../components/Reel';
 
 const ease = Easing.bezier(0.22, 1, 0.36, 1);
 
 /** Revelado con máscara: el texto sube desde detrás de una línea invisible, sin cajas. */
-const MaskReveal: React.FC<{ delay: number; children: React.ReactNode; fromSide?: boolean }> = ({ delay, children, fromSide }) => {
+const MaskReveal: React.FC<{ delay: number; children: React.ReactNode; fromSide?: boolean; duration?: number }> = ({
+  delay,
+  children,
+  fromSide,
+  duration = 20,
+}) => {
   const frame = useCurrentFrame();
-  const p = interpolate(frame, [delay, delay + 20], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease });
+  const p = interpolate(frame, [delay, delay + duration], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease });
   return (
     <div style={{ overflow: 'hidden', paddingBottom: 6 }}>
       <div style={{ transform: fromSide ? `translateX(${(1 - p) * -60}px)` : `translateY(${(1 - p) * 110}%)`, opacity: fromSide ? p : 1 }}>
@@ -34,11 +39,14 @@ const MaskReveal: React.FC<{ delay: number; children: React.ReactNode; fromSide?
 
 const EditorialScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> = ({ clip, index, props }) => {
   const frame = useCurrentFrame();
-  const { delay, fromSide, punchFrames } = hookTiming(props, index);
+  const { delay, fromSide, punchFrames, fast } = hookTiming(props, index);
   const subtitle = guardPrice(clip.subtitle, props.brandConfig);
   const hasText = clip.layout !== 'clean_no_text' && Boolean(clip.title || subtitle);
-  const veil = interpolate(frame, [delay, delay + 15], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const subDelay = delay + (clip.animation === 'staggered' ? 14 : 8);
+  const veil = interpolate(frame, [delay, delay + (fast ? 8 : 15)], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  // Hook: titular de 0 a 11 y subtítulo de 2 a 11 con la misma curva; resto de clips, tiempos de siempre.
+  const subDelay = fast ? 2 : delay + (clip.animation === 'staggered' ? 14 : 8);
+  const titleDuration = fast ? HOOK_ENTER_FRAMES : 20;
+  const subDuration = fast ? HOOK_ENTER_FRAMES - 2 : 20;
   const layout = effectiveLayout(clip.layout);
   const centered = layout === 'center_bold';
   // Playfair Display 600: ~0.56 em por carácter. Dos líneas como máximo.
@@ -63,7 +71,7 @@ const EditorialScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps
             }}
           >
             {clip.title ? (
-              <MaskReveal delay={delay} fromSide={fromSide}>
+              <MaskReveal delay={delay} fromSide={fromSide} duration={titleDuration}>
                 <div
                   style={{
                     fontFamily: `${TITLE_FONT}, Georgia, serif`,
@@ -79,7 +87,7 @@ const EditorialScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps
               </MaskReveal>
             ) : null}
             {subtitle ? (
-              <MaskReveal delay={subDelay} fromSide={fromSide}>
+              <MaskReveal delay={subDelay} fromSide={fromSide} duration={subDuration}>
                 <div
                   style={{
                     fontFamily: `${BODY_FONT}, ${FALLBACK_STACK}`,

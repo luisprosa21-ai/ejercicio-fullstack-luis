@@ -56,13 +56,23 @@ export const ReelScaffold: React.FC<{
   );
 };
 
-/** Retardo y entrada del texto del primer clip según la variante de hook. */
-export function hookTiming(props: ReelProps, index: number): { delay: number; fromSide: boolean; punchFrames: number } {
-  if (index !== 0) return { delay: 0, fromSide: false, punchFrames: 0 };
+/**
+ * Fotogramas en los que el texto del hook (clip 1) llega al 100 % de opacidad y a su posición final:
+ * el primer segundo decide el scroll-stop, así que el titular se lee desde el fotograma 0.
+ */
+export const HOOK_ENTER_FRAMES = 11;
+
+/**
+ * Entrada del texto del primer clip según la variante de hook. En el hook no hay retardo (delay 0) y
+ * "fast" indica a las plantillas que comprimen su entrada en HOOK_ENTER_FRAMES. El resto de clips
+ * conserva sus curvas.
+ */
+export function hookTiming(props: ReelProps, index: number): { delay: number; fromSide: boolean; punchFrames: number; fast: boolean } {
+  if (index !== 0) return { delay: 0, fromSide: false, punchFrames: 0, fast: false };
   const first = props.clips[0];
-  if (props.hookVariant === 'clean_reveal_side') return { delay: 15, fromSide: true, punchFrames: 0 };
-  if (props.hookVariant === 'quick_flash' && first && first.durationInFrames >= 72) return { delay: 9, fromSide: false, punchFrames: 9 };
-  return { delay: 0, fromSide: false, punchFrames: 0 };
+  if (props.hookVariant === 'clean_reveal_side') return { delay: 0, fromSide: true, punchFrames: 0, fast: true };
+  if (props.hookVariant === 'quick_flash' && first && first.durationInFrames >= 72) return { delay: 0, fromSide: false, punchFrames: 9, fast: true };
+  return { delay: 0, fromSide: false, punchFrames: 0, fast: true };
 }
 
 /** El watermark va fuera de la serie: no se desliza con las transiciones y se apaga al entrar la end card. */

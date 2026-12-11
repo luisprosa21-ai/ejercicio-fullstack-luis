@@ -16,7 +16,7 @@ import {
   layoutBox,
   visibleBrandColor,
 } from '../components/common';
-import { ReelScaffold, hookTiming } from '../components/Reel';
+import { HOOK_ENTER_FRAMES, ReelScaffold, hookTiming } from '../components/Reel';
 
 const ease = Easing.out(Easing.cubic);
 
@@ -27,7 +27,7 @@ const ease = Easing.out(Easing.cubic);
  */
 const WarmScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> = ({ clip, index, props }) => {
   const frame = useCurrentFrame();
-  const { delay, fromSide, punchFrames } = hookTiming(props, index);
+  const { delay, fromSide, punchFrames, fast } = hookTiming(props, index);
   const subtitle = guardPrice(clip.subtitle, props.brandConfig);
   const hasText = clip.layout !== 'clean_no_text' && Boolean(clip.title || subtitle);
   const layout = effectiveLayout(clip.layout);
@@ -37,11 +37,20 @@ const WarmScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> =
   const hook = fitTwoLines(clip.title, { base: 92, min: 64, charEm: 0.5 });
   const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease } as const;
 
-  const scrim = interpolate(frame, [delay, delay + 12], [0, 1], clamp);
-  const line = interpolate(frame, [delay, delay + 16], [0, 100], clamp);
-  const titleP = interpolate(frame, [delay + 4, delay + 20], [0, 1], clamp);
-  const subStart = delay + (clip.animation === 'staggered' ? 14 : 10);
-  const subP = interpolate(frame, [subStart, subStart + 14], [0, 1], clamp);
+  // Hook: todo asentado en 11 fotogramas con la misma curva suave (ease-out cúbica), el subtítulo con un
+  // leve escalonado; resto de clips: tiempos de siempre.
+  const t = fast
+    ? { scrim: [0, 8], line: [0, HOOK_ENTER_FRAMES], title: [0, HOOK_ENTER_FRAMES], sub: [clip.animation === 'staggered' ? 3 : 2, HOOK_ENTER_FRAMES] }
+    : {
+        scrim: [delay, delay + 12],
+        line: [delay, delay + 16],
+        title: [delay + 4, delay + 20],
+        sub: [delay + (clip.animation === 'staggered' ? 14 : 10), delay + (clip.animation === 'staggered' ? 28 : 24)],
+      };
+  const scrim = interpolate(frame, t.scrim, [0, 1], clamp);
+  const line = interpolate(frame, t.line, [0, 100], clamp);
+  const titleP = interpolate(frame, t.title, [0, 1], clamp);
+  const subP = interpolate(frame, t.sub, [0, 1], clamp);
   const shift = (p: number) =>
     fromSide ? `translateX(${(1 - p) * -50}px)` : `translateY(${(1 - p) * (clip.animation === 'slide_up' ? 34 : 18)}px)`;
   const accent = visibleBrandColor(props.brandConfig);
