@@ -10,31 +10,37 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import { SAFE } from '../timeline';
-import type { ReelBrand, ReelProps } from '../types';
+import { fontUrlsFor } from '../fonts';
+import { LOWER_THIRD, SAFE } from '../timeline';
+import type { ReelBrand, ReelClip, ReelProps, TemplateId } from '../types';
 
 export const TITLE_FONT = 'ReelTitle';
 export const BODY_FONT = 'ReelBody';
 export const FALLBACK_STACK = "'Helvetica Neue', Arial, sans-serif";
 
-/** Carga las fuentes del proyecto (assets/) y retiene el render hasta que estén listas. */
-export function useBrandFonts(fonts: ReelProps['fonts']): void {
-  const [handle] = useState(() => (fonts.titleUrl || fonts.bodyUrl ? delayRender('Cargando fuentes') : null));
+/**
+ * Carga la pareja tipográfica de la familia visual (o las fuentes propias de la agencia) y retiene el
+ * render hasta que estén listas. Se registran con rango de peso 100–900 para que el navegador nunca
+ * sintetice una negrita falsa a partir de un archivo de un solo peso.
+ */
+export function useBrandFonts(fonts: ReelProps['fonts'], style: TemplateId): void {
+  const urls = fontUrlsFor(style, fonts);
+  const [handle] = useState(() => delayRender('Cargando fuentes'));
   useEffect(() => {
-    if (handle === null) return;
-    const entries: Array<[string, string]> = [];
-    if (fonts.titleUrl) entries.push([TITLE_FONT, fonts.titleUrl]);
-    if (fonts.bodyUrl) entries.push([BODY_FONT, fonts.bodyUrl]);
+    const entries: Array<[string, string]> = [
+      [TITLE_FONT, urls.title],
+      [BODY_FONT, urls.body],
+    ];
     Promise.all(
       entries.map(async ([family, url]) => {
-        const face = new FontFace(family, `url("${url}")`);
+        const face = new FontFace(family, `url("${url}")`, { weight: '100 900' });
         await face.load();
         document.fonts.add(face);
       }),
     )
       .catch((err) => console.warn('No se pudo cargar una fuente, se usa la de sistema', err))
       .finally(() => continueRender(handle));
-  }, [fonts.titleUrl, fonts.bodyUrl, handle]);
+  }, [urls.title, urls.body, handle]);
 }
 
 export function hexToRgba(hex: string, alpha: number): string {
@@ -150,4 +156,38 @@ function luminance(hex: string): number {
 /** primaryColor para barras y acentos sobre imagen, salvo que sea tan oscuro que desaparezca sobre el degradado. */
 export function visibleBrandColor(brand: ReelBrand): string {
   return luminance(brand.primaryColor) < 0.04 ? brand.accentColor : brand.primaryColor;
+}
+
+/** Texto legible (blanco o casi negro) sobre un color de marca usado como fondo de botón o badge. */
+export function readableOn(hex: string): string {
+  return luminance(hex) > 0.45 ? '#14110F' : '#FFFFFF';
+}
+
+/** Sombra sutil común a todos los textos sobre vídeo (el scrim hace el trabajo pesado). */
+export const TEXT_SHADOW = '0 2px 10px rgba(0,0,0,0.35), 0 1px 2px rgba(0,0,0,0.25)';
+
+/** Scrim obligatorio detrás de cualquier texto visible, según dónde se coloca el bloque. */
+export function scrimFor(layout: ReelClip['layout']): string {
+  if (layout === 'top_badge') return 'linear-gradient(to bottom, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0) 35%)';
+  if (layout === 'lower_third_left') return 'linear-gradient(to top, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.18) 32%, rgba(0,0,0,0) 55%)';
+  return 'radial-gradient(circle, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 65%)';
+}
+
+export const Scrim: React.FC<{ layout: ReelClip['layout']; opacity: number }> = ({ layout, opacity }) => (
+  <AbsoluteFill style={{ opacity, background: scrimFor(layout), pointerEvents: 'none' }} />
+);
+
+/**
+ * Caja del bloque de texto según el layout, dentro de las Safe Zones de Reels/TikTok. El lower third
+ * respeta el margen inferior (≥ 260 px) y derecho (≥ 140 px) que deja libre la interfaz de la app.
+ */
+export function layoutBox(layout: ReelClip['layout']): React.CSSProperties {
+  if (layout === 'top_badge') return { top: SAFE.top + 90, left: SAFE.left, right: SAFE.right, alignItems: 'flex-start' };
+  if (layout === 'lower_third_left') return { bottom: LOWER_THIRD.bottom, left: SAFE.left, right: LOWER_THIRD.right, alignItems: 'flex-start' };
+  return { top: 0, bottom: 0, left: SAFE.left, right: SAFE.right, justifyContent: 'center', alignItems: 'center', textAlign: 'center' };
+}
+
+/** Layout efectivo: "clean_no_text" no pinta texto; para cualquier otro valor desconocido, centrado. */
+export function effectiveLayout(layout: ReelClip['layout']): Exclude<ReelClip['layout'], 'clean_no_text'> {
+  return layout === 'top_badge' || layout === 'lower_third_left' ? layout : 'center_bold';
 }

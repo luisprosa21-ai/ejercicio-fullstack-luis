@@ -1,9 +1,18 @@
 import React from 'react';
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from 'remotion';
 import { fade } from '@remotion/transitions/fade';
-import { SAFE } from '../timeline';
 import type { ReelClip, ReelProps } from '../types';
-import { BODY_FONT, ClipVideo, FALLBACK_STACK, TITLE_FONT, guardPrice } from '../components/common';
+import {
+  BODY_FONT,
+  ClipVideo,
+  FALLBACK_STACK,
+  Scrim,
+  TEXT_SHADOW,
+  TITLE_FONT,
+  effectiveLayout,
+  guardPrice,
+  layoutBox,
+} from '../components/common';
 import { ReelScaffold, hookTiming } from '../components/Reel';
 
 const ease = Easing.bezier(0.22, 1, 0.36, 1);
@@ -28,29 +37,28 @@ const EditorialScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps
   const hasText = clip.layout !== 'clean_no_text' && Boolean(clip.title || subtitle);
   const veil = interpolate(frame, [delay, delay + 15], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const subDelay = delay + (clip.animation === 'staggered' ? 14 : 8);
+  const layout = effectiveLayout(clip.layout);
 
   return (
     <AbsoluteFill>
       <ClipVideo src={clip.src} zoomTo={1.04} punchFrames={punchFrames} label={`CLIP ${index + 1}`} />
       {hasText ? (
         <>
-          <AbsoluteFill style={{ opacity: veil, background: 'linear-gradient(to top, rgba(10,8,6,0.72) 0%, rgba(10,8,6,0.35) 30%, rgba(10,8,6,0) 52%)' }} />
+          <Scrim layout={layout} opacity={veil} />
           <div
             style={{
               position: 'absolute',
-              left: SAFE.left,
-              right: SAFE.right,
-              bottom: SAFE.bottom + 10,
               display: 'flex',
               flexDirection: 'column',
               gap: 18,
               color: '#fff',
-              textShadow: '0 2px 14px rgba(0,0,0,0.35)',
+              textShadow: TEXT_SHADOW,
+              ...layoutBox(layout),
             }}
           >
             {clip.title ? (
               <MaskReveal delay={delay} fromSide={fromSide}>
-                <div style={{ fontFamily: `${TITLE_FONT}, Georgia, serif`, fontSize: 76, fontWeight: 600, lineHeight: 1.08, letterSpacing: -0.5 }}>
+                <div style={{ fontFamily: `${TITLE_FONT}, Georgia, serif`, fontSize: 76, fontWeight: 600, lineHeight: 1.08, letterSpacing: -0.5, textWrap: 'balance' }}>
                   {clip.title}
                 </div>
               </MaskReveal>
@@ -60,10 +68,11 @@ const EditorialScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps
                 <div
                   style={{
                     fontFamily: `${BODY_FONT}, ${FALLBACK_STACK}`,
-                    fontSize: 36,
+                    fontSize: 34,
                     letterSpacing: 4,
                     textTransform: 'uppercase',
-                    color: props.brandConfig.accentColor,
+                    // Blanco atenuado: el color de marca a 34 px se pierde sobre fondos claros o del mismo tono.
+                    color: 'rgba(255,255,255,0.9)',
                   }}
                 >
                   {subtitle}

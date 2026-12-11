@@ -36,6 +36,13 @@ export type ReelProps = {
   clips: ReelClip[];
   brandConfig: ReelBrand;
   musicUrl: string | null;
+  /** Fuentes propias de la agencia; null = tipografía de la familia visual (remotion/fonts.ts). */
   fonts: { titleUrl: string | null; bodyUrl: string | null };
-  endCard: { headline: string; detailsLine: string; cta: string };
+  endCard: {
+    headline: string;
+    detailsLine: string;
+    cta: string;
+    /** Fotograma del vídeo (clip hero) para el fondo desenfocado; null = degradado oscuro. */
+    backgroundUrl?: string | null;
+  };
 };

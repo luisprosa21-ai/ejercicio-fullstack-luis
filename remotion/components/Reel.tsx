@@ -19,7 +19,7 @@ export const ReelScaffold: React.FC<{
   overlay?: React.ReactNode;
   uppercaseEndCard?: boolean;
 }> = ({ props, presentationFor, renderClip, overlay, uppercaseEndCard }) => {
-  useBrandFonts(props.fonts);
+  useBrandFonts(props.fonts, props.visualStyle);
   const items: React.ReactNode[] = [];
 
   props.clips.forEach((clip, i) => {

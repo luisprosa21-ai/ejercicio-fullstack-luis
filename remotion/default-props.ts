@@ -18,11 +18,16 @@ export const defaultProps: ReelProps = {
     showPrice: true,
   },
   clips: [
-    { src: '', durationInFrames: 126, importance: 'hero', transitionIn: 'cut', layout: 'center_bold', animation: 'fade_in', title: 'Ático con vistas al mar', subtitle: 'Marbella' },
-    { src: '', durationInFrames: 75, importance: 'standard', transitionIn: 'fade', layout: 'lower_third_left', animation: 'slide_up', title: 'Salón luminoso', subtitle: '3 hab. · 110 m²' },
-    { src: '', durationInFrames: 135, importance: 'hero', transitionIn: 'fade', layout: 'clean_no_text', animation: 'fade_in', title: '', subtitle: '' },
-    { src: '', durationInFrames: 75, importance: 'standard', transitionIn: 'cut', layout: 'top_badge', animation: 'staggered', title: 'Cocina equipada', subtitle: 'Isla central' },
-    { src: '', durationInFrames: 120, importance: 'hero', transitionIn: 'wipe', layout: 'lower_third_left', animation: 'staggered', title: 'Piscina comunitaria', subtitle: 'Orientación sur' },
+    { src: '', durationInFrames: 90, importance: 'hero', transitionIn: 'cut', layout: 'center_bold', animation: 'fade_in', title: 'El Mediterráneo desde casa', subtitle: 'Marbella' },
+    { src: '', durationInFrames: 84, importance: 'standard', transitionIn: 'fade', layout: 'lower_third_left', animation: 'slide_up', title: 'Luz de mañana', subtitle: '3 hab. · 110 m²' },
+    { src: '', durationInFrames: 90, importance: 'hero', transitionIn: 'fade', layout: 'clean_no_text', animation: 'fade_in', title: '', subtitle: '' },
+    { src: '', durationInFrames: 81, importance: 'standard', transitionIn: 'cut', layout: 'top_badge', animation: 'staggered', title: 'Cocinar mirando al salón', subtitle: 'Isla central' },
+    { src: '', durationInFrames: 105, importance: 'hero', transitionIn: 'fade', layout: 'lower_third_left', animation: 'staggered', title: 'Agua y horizonte', subtitle: 'Orientación sur' },
   ],
-  endCard: { headline: 'Tu nuevo hogar en Marbella', detailsLine: '450.000 € · 3 hab · 2 baños · 110 m²', cta: 'Pide información' },
+  endCard: {
+    headline: 'Tu nuevo hogar en Marbella',
+    detailsLine: '450.000 € · 3 hab · 2 baños · 110 m²',
+    cta: 'Pide información',
+    backgroundUrl: null,
+  },
 };
