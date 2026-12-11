@@ -4,7 +4,16 @@
  * todos los atractivos del inventario. Funciones puras: se prueban sin FFmpeg.
  */
 
-import { BEDROOM_CAP_PER_ROOM, MAIN_ROOM_MAX_SHARE, ROOM_TYPE_CAPS, isMinorRoom, roomKey, roomTypeOf } from './rooms';
+import {
+  BEDROOM_CAP_PER_ROOM,
+  MAIN_ROOM_MAX_SHARE,
+  ROOM_TYPE_CAPS,
+  briefingAllows,
+  isMinorRoom,
+  roomKey,
+  roomTypeOf,
+  serviceAreaOf,
+} from './rooms';
 
 export { normalizeRoom } from './rooms';
 
@@ -22,7 +31,11 @@ export const CONTINUOUS_MAX_SEC = 6.5;
 /** Fusión de clips consecutivos y cronológicos separados por un hueco pequeño (evita jump cuts). */
 export const MERGE = { maxGapSec: 1.2, maxSpanSec: 7.0 };
 
-export const TOTAL_DURATION = { min: 25, max: 38 };
+/**
+ * Duración total: el máximo se impone; el mínimo es solo orientativo y NUNCA se rellena. Un reel de 16–20 s
+ * con 5–6 clips excelentes es mejor que uno largo con planos de servicio.
+ */
+export const TOTAL_DURATION = { min: 16, max: 38 };
 /** Separación mínima en el vídeo original entre dos clips seguidos de la misma estancia (anti-jump-cut). */
 export const JUMP_CUT_MIN_GAP_SEC = 3;
 /** Máximo acumulado en una misma estancia en clips consecutivos (120 fotogramas a 30 fps). */
@@ -75,7 +88,8 @@ export interface InventoryItem {
 export interface CoverageReport {
   item: string;
   timestamp_sec: number;
-  status: 'covered' | 'added' | 'missing';
+  /** omitted: atractivo secundario sin clip; no se rescata para no rellenar con planos mediocres. */
+  status: 'covered' | 'added' | 'missing' | 'omitted';
 }
 
 export function importanceOf(clip: { importance?: unknown }): Importance {
@@ -224,6 +238,12 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     if (!Number.isFinite(t) || t < 0 || t > duration) continue;
     if (accepted.some((c) => covers(c, t))) {
       coverage.push({ item: item.item, timestamp_sec: t, status: 'covered' });
+      continue;
+    }
+    // Solo se rescatan los atractivos principales: rescatar todo el inventario convertía la lista en una
+    // cuota y metía planos mediocres. Los secundarios sin clip quedan como "omitted".
+    if (!item.hero) {
+      coverage.push({ item: item.item, timestamp_sec: t, status: 'omitted' });
       continue;
     }
     const importance: Importance = item.hero ? 'hero' : 'standard';
@@ -492,4 +512,25 @@ export function frameTimestamps(duration: number, intervalSec = 1.5, maxFrames =
   if (natural <= 0) return [round2(duration / 2)];
   if (natural <= maxFrames) return Array.from({ length: natural }, (_, i) => round2(i * intervalSec + intervalSec / 2));
   return Array.from({ length: maxFrames }, (_, i) => round2((duration * (i + 0.5)) / maxFrames));
+}
+
+/**
+ * QUALITY GATE determinista (se aplica al normalizar el plan, donde se conoce la nota del cliente):
+ * descarta los clips cuya estancia es una zona de servicio o de transición (rellano, portal, galería,
+ * lavadero, pasillo, cuarto técnico, garaje, trastero...) y quita esas zonas del inventario para que
+ * el validador no las rescate. Solo se conservan si la nota las pide expresamente.
+ */
+export function rejectServiceAreas<C extends { room?: string }, I extends { item: string }>(
+  clips: C[],
+  inventory: I[],
+  briefing?: string,
+): { clips: C[]; inventory: I[]; rejected: string[] } {
+  const rejected: string[] = [];
+  const keep = (text: string | undefined) => {
+    const area = serviceAreaOf(text);
+    if (!area || briefingAllows(text, briefing)) return true;
+    rejected.push(text ?? area);
+    return false;
+  };
+  return { clips: clips.filter((c) => keep(c.room)), inventory: inventory.filter((v) => keep(v.item)), rejected };
 }

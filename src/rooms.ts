@@ -83,5 +83,33 @@ export const ROOM_TYPE_CAPS: Record<Exclude<RoomType, 'exterior' | 'bedroom'>, n
   other: 1,
 };
 export const BEDROOM_CAP_PER_ROOM = 1;
+/**
+ * QUALITY GATE determinista: zonas de servicio o de transición que nunca van en un clip salvo que la
+ * nota del cliente las pida. Se reconocen por el nombre de la estancia ("room") o del atractivo del
+ * inventario; el prompt además prohíbe reetiquetarlas (llamar "terraza" a un rellano).
+ */
+const SERVICE_AREAS: { area: string; re: RegExp }[] = [
+  { area: 'rellano', re: /\b(rellano|descansillo|portal|zaguan|escalera comunitaria|puerta de (acceso|entrada)|portero automatico|telefonillo)\b/ },
+  { area: 'galeria', re: /\b(galeria|lavadero|tendedero|patio interior|patio de luces|cuarto de la colada)\b/ },
+  { area: 'pasillo', re: /\b(pasillo|distribuidor|zona de paso)\b/ },
+  { area: 'tecnico', re: /\b(cuarto tecnico|sala de maquinas|caldera|cuadro electrico|contador|garaje|parking|plaza de garaje|trastero)\b/ },
+];
+
+/** Zona de servicio a la que corresponde un texto, o null. */
+export function serviceAreaOf(text: string | undefined): string | null {
+  const n = normalizeRoom(text);
+  if (!n) return null;
+  return SERVICE_AREAS.find(({ re }) => re.test(n))?.area ?? null;
+}
+
+/** La nota del cliente pide expresamente esa zona (p. ej. "con plaza de garaje y trastero"). */
+export function briefingAllows(text: string | undefined, briefing: string | undefined): boolean {
+  if (!briefing) return false;
+  const n = normalizeRoom(text);
+  const b = normalizeRoom(briefing);
+  const hit = SERVICE_AREAS.find(({ re }) => re.test(n));
+  return Boolean(hit && hit.re.test(b));
+}
+
 /** Peso máximo de la estancia principal en el metraje total. */
 export const MAIN_ROOM_MAX_SHARE = 0.3;

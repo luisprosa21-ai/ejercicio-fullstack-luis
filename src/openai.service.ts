@@ -15,6 +15,7 @@ import {
 } from './styles';
 import { DEFAULT_FALLBACK_ID, MUSIC_IDS, describeMusicForPrompt } from './config/musicCatalog';
 import { mentionsPrice, sanitizeCopy, sanitizeEndCard } from './copy';
+import { MAX_CLIPS, rejectServiceAreas } from './clips';
 import { ROOM_TYPES, isRoomType } from './rooms';
 
 export { mentionsPrice } from './copy';
@@ -146,7 +147,7 @@ DATOS
 1. Normaliza la nota en "property": type (piso, ático, chalet...), operation (venta, alquiler...), price (número en euros), location, area_m2, rooms, bathrooms.
    Si un dato no aparece EXPLÍCITAMENTE en la nota, devuelve null. PROHIBIDO inventar o estimar cifras.
 2. "visual_highlights": elementos reales y visibles en los fotogramas (piscina, vistas al mar, chimenea, cocina abierta, terraza...). Nada que no se vea.
-2b. "value_inventory" (HAZLO ANTES DE MONTAR): recorre TODOS los fotogramas e inventaría cada elemento de alto valor visible (piscina, barbacoa, terraza, chimenea, vistas, salón luminoso, cocina equipada, jardín, fachada...). Para cada uno: "item", el "timestamp_sec" del fotograma donde mejor se ve y "hero": true si es un atractivo principal (salón principal, piscina, barbacoa, vistas, fachada). NINGÚN elemento del inventario puede quedar fuera del guion: cada uno debe aparecer en al menos un clip.
+2b. "value_inventory" (HAZLO ANTES DE MONTAR): recorre TODOS los fotogramas e inventaría cada elemento de alto valor visible (piscina, barbacoa, terraza, chimenea, vistas, salón luminoso, cocina equipada, jardín, fachada...). Para cada uno: "item", el "timestamp_sec" del fotograma donde mejor se ve y "hero": true si es un atractivo principal (salón principal, piscina, barbacoa, vistas, fachada). Inventaría SOLO lo que tenga un plano estético y limpio; nunca zonas del QUALITY GATE (punto 7). Cada elemento "hero" debe aparecer en algún clip; los demás, solo si su plano es excelente.
 
 DIRECCIÓN DE ARTE (nivel vídeo)
 3. "visual_style": elige UNA familia según el tipo de inmueble, la operación y lo que se ve:
@@ -156,7 +157,7 @@ ${describeStylesForPrompt()}
 5b. "selected_music_id": elige UNA pista del CATÁLOGO MUSICAL (al final de estas instrucciones) que pertenezca al "visual_style" elegido, según la personalidad del inmueble: luz, materiales, entorno (costa, ciudad, campo), energía del recorrido y público objetivo. Prioriza las marcadas [disponible]. "music_reason": una frase breve con el motivo.
 
 MONTAJE (nivel clip)
-6. "clips": duración total entre 25 y 38 s. start_sec/end_sec dentro del vídeo y basados en los timestamps de los fotogramas. No solapes clips (máximo 0.3 s) ni repitas el mismo intervalo o plano.
+6. "clips": duración total entre 16 y 38 s, SIN mínimo de clips: desde 5 clips excelentes es un reel válido. PRIORIDAD COMERCIAL: es preferible un reel de 18–20 s con 5–6 clips excelentes que uno de 26–28 s rellenado con zonas de servicio o de transición. start_sec/end_sec dentro del vídeo y basados en los timestamps de los fotogramas. No solapes clips (máximo 0.3 s) ni repitas el mismo intervalo o plano.
    DURACIÓN ESTRICTA POR FAMILIA (a 30 fps; la indica el catálogo de estilos): urban_dynamic 45–84 fotogramas (1.5–2.8 s) y solo el clip 1 (hook) puede llegar a 90 (3.0 s); warm_minimal 60–105 (2.0–3.5 s); editorial_luxury 75–120 (2.5–4.0 s). Ningún clip, tampoco un plano secuencia, puede pasar del máximo de su familia.
    En warm_minimal y urban_dynamic, los clips de ESTANCIAS SECUNDARIAS (segundo dormitorio, despacho o escritorio, vestidor, baño) duran como máximo 75 fotogramas (2.5 s): nunca pesan más en pantalla que el hook, el salón o la terraza/piscina. Nombra esas estancias con claridad en "room" ("dormitorio 2", "baño", "despacho").
    El PRIMER clip (hook) es el plano más impactante de la vivienda y dura entre 2.0 y 3.0 s.
@@ -167,11 +168,18 @@ MONTAJE (nivel clip)
    "ends_on_turn": true si en los últimos 0.5 s del clip la cámara gira bruscamente hacia una puerta, una pared o la salida; mejor aún, termina el clip antes del giro (el sistema recorta 0.4 s si lo marcas).
    NUNCA uses la misma ventana o el mismo encuadre en dos clips distintos.
    IN-POINTS LIMPIOS: "start_sec" va siempre DESPUÉS de que la cámara haya cruzado por completo el marco de la puerta y DESPUÉS de que la exposición automática del móvil se haya estabilizado (sin fogonazo ni oscurecimiento al girar hacia ventanas o exterior). Es crítico en el hook. No empieces nunca un clip sobre una pared blanca de pasillo ni con una puerta ocupando un tercio del encuadre.
-   "room_type": tipo de la estancia del clip: "living" (salón, comedor), "kitchen", "bedroom", "bathroom" (baño, aseo), "exterior" (terraza, piscina, jardín, fachada, vistas) u "other" (vestidor, despacho, pasillo...).
+   "room_type": tipo de la estancia del clip: "living" (salón, comedor), "kitchen", "bedroom", "bathroom" (baño, aseo), "exterior" (terraza, piscina, jardín, fachada, vistas) u "other" (vestidor, despacho...). Es EXCLUSIVAMENTE una etiqueta clasificatoria que pones a posteriori al clip que ya has elegido; NUNCA es una lista de estancias que haya que cubrir. Si una categoría no existe en el vídeo original o no tiene un plano estético y limpio (por ejemplo, no hay terraza habitable real, la cocina es oscura o el baño tiene reflejos), omítela por completo.
    TOPE POR ESTANCIA EN TODO EL REEL (el sistema descarta el excedente): "living" como máximo 2 clips y nunca más del 30 % del metraje; "kitchen", "bathroom" y "other" como máximo 1 clip cada tipo; cada dormitorio 1 clip. Elige el de mejor punto focal estético (lavabo o encimera de diseño, nunca el inodoro) y márcalo "hero" si es el que debe sobrevivir.
    ANTI-JUMP-CUT: dos clips seguidos de la misma estancia deben estar separados al menos 3 s en el vídeo original; si no, únelos en un solo clip (sin pasar del máximo de la familia) o quédate solo con el mejor.
-   Arco narrativo comercial obligatorio, no cronológico: Hook de impacto (exterior, vistas, piscina o salón luminoso) -> Zona social -> Zona privada (dormitorios, baños) -> Exterior/Extras -> Cierre.
-7. Descarta estrictamente planos feos o muertos: cuartos técnicos, lavadoras, depuradoras, pintura desconchada, garajes oscuros, pasillos vacíos, paredes sin interés, planos movidos o desenfocados.
+   Orden comercial, no cronológico, SOLO con los bloques que existan y tengan planos excelentes: Hook de impacto (exterior, vistas, piscina o salón luminoso) -> Zona social -> Zona privada -> Exterior/Extras -> Cierre. Ningún bloque es obligatorio salvo el hook.
+7. QUALITY GATE (rechazo absoluto, salvo que la nota del cliente pida esa zona expresamente). Nunca selecciones:
+   - Rellanos de entrada, portales, puertas de acceso con placas de alarma, cerraduras o porteros automáticos.
+   - Galerías, lavaderos, tendederos o patios interiores descuidados.
+   - Pasillos estrechos o zonas de paso sin interés arquitectónico.
+   - Cuartos técnicos, calderas, cuadros eléctricos, garajes cerrados o trasteros.
+   - Planos con personas, con el propio operador o con su reflejo en espejos o cristales, y elementos incómodos o muy personales.
+   - Planos feos o muertos: pintura desconchada, paredes sin interés, planos movidos o desenfocados.
+   FIDELIDAD ESPACIAL: nunca reetiquetes una zona de servicio o de transición para disfrazarla de estancia aspiracional (prohibido llamar "terraza" a un rellano de entrada, "cocina" a un lavadero o "espacio polivalente" a un trastero o pasillo); "room" y "room_type" describen lo que REALMENTE es el espacio. Si dudas de si un plano aporta valor estético, descártalo.
 8. "transition_in" (cómo entra cada clip; el primero es siempre "cut"): "cut" cuando el clip pertenece al MISMO bloque o estancia que el anterior; una transición animada de la familia elegida (distinta de "cut") ÚNICAMENTE al saltar de un bloque comercial a otro. Usa solo transiciones permitidas para la familia: warm_minimal solo "cut" o "fade" corto (nunca wipe); urban_dynamic casi todo cortes secos, como mucho 2 "slideleft" en todo el reel y nunca seguidos.
 9. "text_layout": "center_bold" (titular grande centrado), "lower_third_left" (rótulo abajo a la izquierda), "top_badge" (bloque en la zona superior), "clean_no_text" (sin texto).
    - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text" (al menos 2, no seguidos y bien repartidos, si el reel tiene 7 clips o más; sobre todo en urban_dynamic), y al menos uno debe ser un clip "hero" (las mejores vistas o estancias amplias), para dar respiro visual y evitar la fatiga de lectura. Nunca en el primer clip.
@@ -295,7 +303,7 @@ export async function analyzeProperty(
   for (const [i, strategy] of strategies.entries()) {
     try {
       const { text, usage } = await strategy.run();
-      const normalized = normalizePlan(parseJson(text));
+      const normalized = normalizePlan(parseJson(text), { briefing: propertyInfo });
       if (forcedStyle) normalized.visual_style = forcedStyle;
       const plan = applyBrandToPlan(normalized, brandConfig);
       if (i > 0) console.warn(`[openai] plan obtenido con la estrategia de respaldo "${strategy.name}"`);
@@ -441,7 +449,7 @@ function positiveNumber(v: unknown): number | null {
 }
 
 /** Valida en runtime lo que devuelve el modelo: aunque un modo de respaldo no garantice el esquema, el render nunca recibe basura. */
-export function normalizePlan(raw: unknown): ReelPlan {
+export function normalizePlan(raw: unknown, options: { briefing?: string } = {}): ReelPlan {
   if (!raw || typeof raw !== 'object') throw new AppError('AI_INVALID', 'La IA devolvió un plan vacío. Inténtalo de nuevo.');
   const r = raw as Record<string, any>;
   const p = (r.property && typeof r.property === 'object' ? r.property : {}) as Record<string, unknown>;
@@ -476,20 +484,25 @@ export function normalizePlan(raw: unknown): ReelPlan {
       text_animation: text(c.text_animation, 20),
     }))
     .filter((c: { start_sec: number; end_sec: number }) => Number.isFinite(c.start_sec) && Number.isFinite(c.end_sec))
-    .slice(0, 12);
+    // Margen sobre MAX_CLIPS: los topes por estancia del validador se aplican antes de recortar a 12.
+    .slice(0, MAX_CLIPS * 2);
+  const rawInventory = (Array.isArray(r.value_inventory) ? r.value_inventory : [])
+    .filter((v: unknown) => v && typeof v === 'object')
+    .map((v: Record<string, unknown>) => ({ item: text(v.item, 40), timestamp_sec: Number(v.timestamp_sec), hero: v.hero === true }))
+    .filter((v: { item: string; timestamp_sec: number }) => v.item && Number.isFinite(v.timestamp_sec))
+    .slice(0, 20);
+  // QUALITY GATE: fuera rellanos, galerías, pasillos, cuartos técnicos, garajes y trasteros (salvo que la nota los pida).
+  const gate = rejectServiceAreas(rawClips, rawInventory, options.briefing);
+  if (gate.rejected.length) console.warn(`[quality-gate] Zonas de servicio descartadas: ${gate.rejected.join(', ')}`);
   const art = sanitizeArtDirection(
     { visual_style: r.visual_style, hook_variant: r.hook_variant, music_mood: r.music_mood },
-    rawClips,
+    gate.clips,
   );
 
   const endCard = (r.end_card && typeof r.end_card === 'object' ? r.end_card : {}) as Record<string, unknown>;
   const fallbackHeadline = [property.type, property.location ? `en ${property.location}` : null].filter(Boolean).join(' ');
 
-  const valueInventory = (Array.isArray(r.value_inventory) ? r.value_inventory : [])
-    .filter((v: unknown) => v && typeof v === 'object')
-    .map((v: Record<string, unknown>) => ({ item: text(v.item, 40), timestamp_sec: Number(v.timestamp_sec), hero: v.hero === true }))
-    .filter((v: { item: string; timestamp_sec: number }) => v.item && Number.isFinite(v.timestamp_sec))
-    .slice(0, 20);
+  const valueInventory = gate.inventory;
   const copy = sanitizeCopy(
     { hook_title: text(r.hook_title, 80) || fallbackHeadline || 'Descubre este inmueble', clips: art.clips },
     { price: property.price, visible: valueInventory.map((v: { item: string }) => v.item) },

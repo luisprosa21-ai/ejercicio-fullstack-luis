@@ -580,7 +580,7 @@
       if (s.coverage && s.coverage.length) {
         const cov = document.createElement('li');
         cov.innerHTML = '<span>Inventario</span><span></span>';
-        const label = { covered: '✓', added: '+ añadido', missing: '✗ sin clip' };
+        const label = { covered: '✓', added: '+ añadido', missing: '✗ sin clip', omitted: '· omitido (secundario)' };
         cov.lastChild.textContent = s.coverage.map((c) => `${c.item} ${label[c.status]}`).join(' · ');
         items.push(cov);
       }

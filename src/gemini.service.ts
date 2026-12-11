@@ -80,10 +80,10 @@ const GEMINI_BASE = BASE_PROMPT.replace(
   .concat(`
 
 REGLAS DE VÍDEO NATIVO (prevalecen sobre las anteriores)
-A. BLOQUES COMERCIALES: clip 1 = hook con el plano más impactante (2.0–3.0 s). Después, bloques lógicos de alto valor (p. ej. "Zona social" -> "Exterior / Atractivos" -> "Cocina" -> "Zona privada") en el orden que mejor venda ESTA vivienda. Los clips de un bloque van seguidos; nunca intercales clips sueltos de otras estancias.
+A. BLOQUES COMERCIALES: clip 1 = hook con el plano más impactante (2.0–3.0 s). Después, bloques lógicos de alto valor (p. ej. "Zona social" -> "Exterior / Atractivos" -> "Cocina" -> "Zona privada") en el orden que mejor venda ESTA vivienda, SOLO los que existan con planos limpios: ningún bloque ni "room_type" es una cuota que haya que cubrir, y un reel de 18–20 s con 5–6 clips excelentes es mejor que uno largo con relleno. Los clips de un bloque van seguidos; nunca intercales clips sueltos de otras estancias.
 B. CONTINUIDAD: si el comercial graba dos estancias contiguas en un mismo movimiento fluido (salón -> terraza, cocina -> comedor), mantenlo como UN clip con "continuous_shot": true en lugar de partirlo, sin pasar del máximo de fotogramas de la familia (si es más largo, quédate con su mejor tramo).
 C. CORTES LIMPIOS: prohibido empezar o terminar un clip durante un giro rápido (whip-pan), con desenfoque de movimiento, enfocando al suelo o cruzando el marco de una puerta. "start_sec" va cuando la cámara ya ha cruzado POR COMPLETO el marco de la puerta y la exposición automática se ha estabilizado (mira que no haya cambio de brillo al entrar luz de ventanas o del exterior, sobre todo en el hook), con la estancia ya estable en pantalla; nunca sobre una pared blanca de pasillo ni con una puerta ocupando un tercio del encuadre; "end_sec", justo antes de que gire bruscamente hacia la salida: descarta los últimos 0.3–0.5 s de cualquier giro hacia puertas o paredes, y si aun así el final gira, marca "ends_on_turn": true.
-D. AUDIO: escucha lo que menciona el comercial (barbacoa, orientación, reforma reciente, piscina, trastero...). Inclúyelo en "value_inventory" (con el timestamp en que se ve o se menciona) y úsalo para titulares más precisos. Las cifras habladas NO sustituyen a la nota: "property" sigue saliendo solo de la nota.
+D. AUDIO: escucha lo que menciona el comercial (barbacoa, orientación, reforma reciente, piscina...). Inclúyelo en "value_inventory" (con el timestamp en que se ve o se menciona) y úsalo para titulares más precisos. Las zonas del QUALITY GATE que mencione (trastero, garaje, lavadero...) nunca entran en "value_inventory" ni en un clip: como mucho, en "end_card.details_line". Las cifras habladas NO sustituyen a la nota: "property" sigue saliendo solo de la nota.
 E. TRANSICIONES: "cut" entre clips del mismo bloque o estancia; transiciones animadas (fade, dissolve, slide... de la familia) solo al saltar de un bloque comercial a otro.`);
 
 export function buildGeminiPrompt(brand?: BrandConfig, forcedStyle?: VisualStyleId | null): string {
@@ -198,7 +198,7 @@ export async function analyzePropertyWithGemini(
       throw new AppError('AI_EMPTY', `Gemini no devolvió ningún plan de edición${reason ? ` (${reason})` : ''}. Inténtalo de nuevo.`);
     }
 
-    const normalized = normalizePlan(parseJson(text));
+    const normalized = normalizePlan(parseJson(text), { briefing: propertyInfo });
     if (forcedStyle) normalized.visual_style = forcedStyle;
     const plan = applyBrandToPlan(normalized, brand);
     const u = response.usageMetadata;
