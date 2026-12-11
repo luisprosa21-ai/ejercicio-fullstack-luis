@@ -67,11 +67,15 @@ Al arrancar, la consola muestra la configuración activa, por ejemplo `[config] 
   - Si Remotion falla (falta Chrome, memoria…), el trabajo se rehace con FFmpeg.
   - El resumen indica el motor usado y el aviso.
 - **Plantillas** (`remotion/templates/`):
-  - `editorial_luxury`: fade de 12 fotogramas, zoom 1.00→1.04 y texto revelado con máscara abajo a la izquierda.
-  - `urban_dynamic`: slide desde la derecha de 8 fotogramas, titular con spring, píldora en `accentColor` y barra de progreso en `primaryColor`.
-  - `warm_minimal`: fade o wipe de 10 fotogramas y tercio inferior con barra vertical animada y dato escalonado.
+  - `editorial_luxury`: Playfair Display + Plus Jakarta Sans, fade de 12 fotogramas, zoom 1.00→1.04 y texto revelado con máscara.
+  - `urban_dynamic`: Montserrat 800 en mayúsculas + Inter, cortes secos (como mucho 2 slides de 8 fotogramas, nunca seguidos), titular con spring, píldora y barra de progreso en `primaryColor`. Entra en la end card con corte.
+  - `warm_minimal`: Cormorant Garamond + DM Sans, solo corte o fundido de 9 fotogramas (sin wipes) y una línea lateral fina de 3 px.
   - `bold_showcase` usa la plantilla urban.
-  - Todas llevan logo con `opacity: 0.9`, end card animada de 90 fotogramas y música con fades de 0.5 s y 1.2 s.
+  - Las tres respetan `layout` (`center_bold`, `top_badge`, `lower_third_left`) y ponen siempre un **scrim** detrás del texto: degradado inferior en el lower third, superior en el badge y radial en el centrado, más una sombra de texto sutil. El lower third queda a ≥ 260 px del borde inferior y ≥ 140 px del derecho.
+  - **Fuentes**: autoalojadas en `public/fonts/` (OFL, subconjunto latino con €, ² y ·) y cargadas con `staticFile()`: funcionan sin red en Studio y en el render. Si la agencia deja sus fuentes en `assets/fonts/` (`editorial.ttf`, `bold.ttf`, `regular.ttf`), esas tienen prioridad.
+  - **End card** (90 fotogramas): fondo con un fotograma del clip hero desenfocado (`blur(18px) scale(1.08)`) y un velo oscuro de la familia (`rgba(22,18,15,0.72)` warm, `rgba(12,14,18,0.76)` urban). `primaryColor` solo como acento (divisor y botón CTA). El CTA nunca se parte (`white-space: nowrap`) y reduce el cuerpo si pasa de 28 caracteres; los datos se parten solo entre "·".
+  - Logo con `opacity: 0.9` y música con fades de 0.5 s y 1.2 s.
+  - Tras cambiar plantillas o fuentes: `npm run remotion:bundle` para regenerar el bundle precompilado.
 
 ### Remotion Studio
 
@@ -104,22 +108,24 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
 
 - **Hook**: clip 1, el plano más impactante, de 2.0 a 3.0 s.
 - **Bloques comerciales** (`block`): Zona social → Exterior / Atractivos → Cocina → Zona privada…, en el orden que mejor venda. Los clips de un bloque van seguidos.
-- **Planos secuencia** (`continuous_shot`): el paso de una estancia contigua a otra en un mismo movimiento se mantiene como un solo clip de hasta 6.5 s.
-- **Cortes limpios**: ningún clip empieza ni termina en un giro rápido, con desenfoque, enfocando al suelo o cruzando una puerta. Lo decide Gemini viendo el vídeo.
+- **Planos secuencia** (`continuous_shot`): el paso de una estancia contigua a otra en un mismo movimiento se mantiene como un solo clip, sin pasar del máximo de la familia.
+- **Cortes limpios**: ningún clip empieza ni termina en un giro rápido, con desenfoque, enfocando al suelo o cruzando una puerta. Si el final gira hacia una puerta o pared, el modelo marca `ends_on_turn` y el validador recorta 0.4 s.
+- **Copy** (`src/copy.ts`, también en código): títulos aspiracionales de ≤ 5 palabras y subtítulos de ≤ 4; nada de copy de portal ("Cocina americana totalmente equipada"…); solo lo que se ve en el clip (parking, garaje, trastero o precio van a la end card); nunca la misma palabra o ciudad en título y subtítulo. Con `showPrice: true` el precio se garantiza en `details_line`.
 - **Transiciones**: dentro de un bloque siempre `cut`; la transición animada de la familia solo al cambiar de bloque. Se impone en código (`sanitizeArtDirection`), no depende de que el modelo obedezca.
 
 ## Análisis: muestreo, inventario y ritmo
 
 - **Muestreo**: 1 fotograma cada 1.5 s (máximo 40, repartidos uniformemente), con `detail: "low"` y etiqueta `t=XX.Xs`.
 - **Inventario** (`value_inventory`): gpt-5.4 lista primero cada atractivo con su timestamp. Si ningún clip lo cubre, el validador añade uno alrededor de ese instante; el resumen indica cuáles estaban cubiertos, cuáles se añadieron y cuáles faltan.
-- **Ritmo** (`importance`): `hero` dura 3.5–5 s y `standard` 2–3 s, con un total de 25–38 s.
+- **Ritmo estricto por familia** (30 fps): `urban_dynamic` 45–84 fotogramas (solo el hook llega a 90), `warm_minimal` 60–105, `editorial_luxury` 75–120. `importance` decide si un clip va a la parte alta (`hero`) o baja (`standard`) del rango. Total 25–38 s.
+- **Anti-monotonía**: como mucho 120 fotogramas seguidos en la misma estancia (`room`) y un plano limpio justo después del hook no pasa de 90.
 - **Validador** (`src/clips.ts`):
   - Ningún solape supera 0.3 s ni se repite un intervalo.
   - Se descartan los clips de menos de 1.5 s.
   - Para no pasar de 38 s se acortan y descartan primero clips standard, nunca los que cubren un atractivo.
   - Siempre hay 1–2 planos limpios y al menos uno es hero.
-  - El hook dura 2–3 s y un `continuous_shot` hasta 6.5 s.
-  - Se fusionan clips consecutivos y cronológicos con un hueco ≤ 1.2 s si el resultado dura ≤ 7 s, para evitar jump cuts. El hook no se fusiona.
+  - El hook dura 2–3 s; el resto, el rango de su familia (también los `continuous_shot`).
+  - Se fusionan clips consecutivos y cronológicos con un hueco ≤ 1.2 s si el resultado no supera el máximo de la familia, para evitar jump cuts. El hook no se fusiona.
   - Un atractivo rescatado del inventario se inserta al final del bloque más cercano en el tiempo, sin partir ningún bloque, y hereda ese bloque.
 - **Estilo manual**: el selector del formulario fuerza `visual_style` en el prompt y en el plan.
 
@@ -129,10 +135,10 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
 
 | Familia | Uso | Ritmo por clip | Etalonaje (`eq`) | Transiciones | xfade |
 | --- | --- | --- | --- | --- | --- |
-| `editorial_luxury` | Chalets, áticos, gama alta | 3.2–4.5 s | contrast 1.05 · brightness 0.01 · saturation 1.06 | cut, fade, dissolve | 0.4 s |
-| `urban_dynamic` | Alquileres, público joven | 1.8–2.4 s | 1.08 · 0.02 · 1.14 | cut, smoothleft, slideleft | 0.2 s |
-| `warm_minimal` | Familiares y luminosas | 2.5–3.3 s | 1.04 · 0.03 · 1.08 | cut, dissolve, fadewhite | 0.3 s |
-| `bold_showcase` | Reformas, inversión | 2.0–2.6 s | 1.07 · 0.02 · 1.10 | cut, wipeleft, fade | 0.25 s |
+| `editorial_luxury` | Chalets, áticos, gama alta | 2.5–4.0 s | contrast 1.05 · brightness 0.01 · saturation 1.06 | cut, fade, dissolve | 0.4 s |
+| `urban_dynamic` | Alquileres, público joven | 1.5–2.8 s | 1.08 · 0.02 · 1.14 | cut, slideleft (máx. 2) | 0.2 s |
+| `warm_minimal` | Familiares y luminosas | 2.0–3.5 s | 1.04 · 0.03 · 1.08 | cut, fade | 0.3 s |
+| `bold_showcase` | Reformas, inversión | 1.5–2.8 s | 1.07 · 0.02 · 1.10 | cut, wipeleft, fade (máx. 2) | 0.25 s |
 
 - **Nivel vídeo**:
   - `visual_style`: familia estética.
@@ -140,7 +146,8 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
     - `full_centered`: titular centrado desde t=0.
     - `clean_reveal_side`: 0.5 s de plano limpio y el titular entra por el lateral.
     - `quick_flash`: punch-in a 1.12 durante 0.3 s; solo si el primer clip dura ≥ 2.4 s.
-  - `music_mood`: estado de ánimo de la música.
+  - `music_mood`: estado de ánimo general (informativo).
+  - `selected_music_id` y `music_reason`: pista elegida del catálogo musical y por qué.
 - **Nivel clip**:
   - `transition_in`: `cut` si es la misma estancia; xfade de la familia si cambia de estancia.
   - `text_layout`: `center_bold`, `lower_third_left`, `top_badge` o `clean_no_text`. Siempre hay 1–2 planos limpios y nunca 3 layouts iguales seguidos.
@@ -155,8 +162,22 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
   - Animaciones con expresiones de `t` (`alpha`, `x`, `y`).
 - **Fuentes opcionales** en `assets/fonts/`:
   - `editorial.ttf` (editorial), `bold.ttf` (urban y bold), `regular.ttf` (subtítulos y warm).
-  - Si no existen se usa `assets/font.ttf`.
-- **Música**: `assets/music/<mood>/*.mp3` (una al azar) → `assets/music/<mood>.mp3` → `assets/music.mp3`. Lleva `afade` de entrada de 0.5 s y de salida de 1.2 s.
+  - En FFmpeg, si no existen se usa `assets/font.ttf`. En Remotion, si no existen se usa la pareja tipográfica de la familia (`public/fonts/`).
+- **Música**: ver *Catálogo musical*. Lleva `afade` de entrada de 0.5 s y de salida de 1.2 s.
+
+### Catálogo musical
+
+`src/config/musicCatalog.ts` define N pistas por familia (`id`, `filename`, `styles`, `bpm`, `energy`, `mood`, `bestFor`). En cada análisis el prompt lista las pistas de la familia marcadas como `[disponible]` o `[no descargada]` y la IA devuelve `selected_music_id` según la personalidad del inmueble. `resolveMusicFile()` usa la pista elegida si está en disco; si no, otra disponible de la misma familia; y si no hay ninguna, `assets/music.mp3`, con un aviso en consola que dice qué archivo falta. Al arrancar, el servidor indica cuántas pistas hay y avisa de los `.mp3` que no estén registrados en el catálogo.
+
+Archivos esperados en `assets/music/`:
+
+| Familia | Archivos |
+| --- | --- |
+| `warm_minimal` | `warm_mediterranean_guitar.mp3`, `warm_soft_piano.mp3`, `warm_acoustic_folk.mp3`, `warm_morning_strings.mp3` (esta también para editorial) |
+| `urban_dynamic` / `bold_showcase` | `urban_clean_deephouse.mp3`, `urban_modern_beat.mp3`, `urban_lofi_groove.mp3` (solo urban), `urban_future_pop.mp3` |
+| `editorial_luxury` | `editorial_ambient_piano.mp3`, `editorial_cinematic_strings.mp3`, `editorial_lounge_jazz.mp3` |
+
+Para añadir una canción: suelta el `.mp3` en `assets/music/` y añade su entrada al catálogo.
 
 ### Motor de transiciones y memoria
 
