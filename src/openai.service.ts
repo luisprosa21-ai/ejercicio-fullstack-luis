@@ -15,6 +15,7 @@ import {
 } from './styles';
 import { DEFAULT_FALLBACK_ID, MUSIC_IDS, describeMusicForPrompt } from './config/musicCatalog';
 import { mentionsPrice, sanitizeCopy, sanitizeEndCard } from './copy';
+import { ROOM_TYPES, isRoomType } from './rooms';
 
 export { mentionsPrice } from './copy';
 
@@ -104,7 +105,7 @@ export const REEL_SCHEMA: Record<string, unknown> = {
         type: 'object',
         additionalProperties: false,
         required: [
-          'start_sec', 'end_sec', 'importance', 'block', 'room', 'continuous_shot', 'ends_on_turn',
+          'start_sec', 'end_sec', 'importance', 'block', 'room', 'room_type', 'continuous_shot', 'ends_on_turn',
           'transition_in', 'text_layout', 'text_animation', 'caption', 'subtitle_detail',
         ],
         properties: {
@@ -113,6 +114,7 @@ export const REEL_SCHEMA: Record<string, unknown> = {
           importance: { type: 'string', enum: ['hero', 'standard'] },
           block: { type: 'string' },
           room: { type: 'string' },
+          room_type: { type: 'string', enum: [...ROOM_TYPES] },
           continuous_shot: { type: 'boolean' },
           ends_on_turn: { type: 'boolean' },
           transition_in: { type: 'string', enum: [...TRANSITIONS] },
@@ -165,7 +167,8 @@ MONTAJE (nivel clip)
    "ends_on_turn": true si en los últimos 0.5 s del clip la cámara gira bruscamente hacia una puerta, una pared o la salida; mejor aún, termina el clip antes del giro (el sistema recorta 0.4 s si lo marcas).
    NUNCA uses la misma ventana o el mismo encuadre en dos clips distintos.
    IN-POINTS LIMPIOS: "start_sec" va siempre DESPUÉS de que la cámara haya cruzado por completo el marco de la puerta y DESPUÉS de que la exposición automática del móvil se haya estabilizado (sin fogonazo ni oscurecimiento al girar hacia ventanas o exterior). Es crítico en el hook. No empieces nunca un clip sobre una pared blanca de pasillo ni con una puerta ocupando un tercio del encuadre.
-   TOPE POR ESTANCIA: estancias secundarias (baños, aseos, vestidores, despachos) como máximo 1 clip cada una, el de mejor punto focal estético (lavabo o encimera de diseño, nunca el inodoro). Estancia principal (salón-comedor) como máximo 2 clips y nunca más del 30 % del metraje total.
+   "room_type": tipo de la estancia del clip: "living" (salón, comedor), "kitchen", "bedroom", "bathroom" (baño, aseo), "exterior" (terraza, piscina, jardín, fachada, vistas) u "other" (vestidor, despacho, pasillo...).
+   TOPE POR ESTANCIA EN TODO EL REEL (el sistema descarta el excedente): "living" como máximo 2 clips y nunca más del 30 % del metraje; "kitchen", "bathroom" y "other" como máximo 1 clip cada tipo; cada dormitorio 1 clip. Elige el de mejor punto focal estético (lavabo o encimera de diseño, nunca el inodoro) y márcalo "hero" si es el que debe sobrevivir.
    ANTI-JUMP-CUT: dos clips seguidos de la misma estancia deben estar separados al menos 3 s en el vídeo original; si no, únelos en un solo clip (sin pasar del máximo de la familia) o quédate solo con el mejor.
    Arco narrativo comercial obligatorio, no cronológico: Hook de impacto (exterior, vistas, piscina o salón luminoso) -> Zona social -> Zona privada (dormitorios, baños) -> Exterior/Extras -> Cierre.
 7. Descarta estrictamente planos feos o muertos: cuartos técnicos, lavadoras, depuradoras, pintura desconchada, garajes oscuros, pasillos vacíos, paredes sin interés, planos movidos o desenfocados.
@@ -173,6 +176,8 @@ MONTAJE (nivel clip)
 9. "text_layout": "center_bold" (titular grande centrado), "lower_third_left" (rótulo abajo a la izquierda), "top_badge" (bloque en la zona superior), "clean_no_text" (sin texto).
    - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text" (al menos 2, no seguidos y bien repartidos, si el reel tiene 7 clips o más; sobre todo en urban_dynamic), y al menos uno debe ser un clip "hero" (las mejores vistas o estancias amplias), para dar respiro visual y evitar la fatiga de lectura. Nunca en el primer clip.
    - Nunca dos clips seguidos de la MISMA estancia con texto: el segundo va "clean_no_text".
+   - Nunca dos clips "clean_no_text" seguidos: sepáralos siempre con al menos un clip con texto.
+   - En warm_minimal el primer clip (hook) va SIEMPRE en "lower_third_left", para no tapar el punto focal del plano de apertura.
    - Alterna layouts con coherencia: no repitas el mismo layout en clips seguidos.
 10. "text_animation": "fade_in", "slide_up" o "staggered" (titular y luego dato). Altérnalas con coherencia con la familia (pausadas en gama alta, ágiles en urbano).
 11. "caption": titular aspiracional o arquitectónico en español, MÁXIMO 5 palabras, sobre lo que se ve en ESE plano; cadena vacía si el layout es "clean_no_text". En el primer clip el titular mostrado es "hook_title", así que su caption puede quedar vacío.
@@ -462,6 +467,7 @@ export function normalizePlan(raw: unknown): ReelPlan {
       importance: c.importance === 'hero' ? 'hero' : 'standard',
       block: text(c.block, 40),
       room: text(c.room, 40),
+      room_type: isRoomType(c.room_type) ? c.room_type : '',
       continuous_shot: c.continuous_shot === true,
       ends_on_turn: c.ends_on_turn === true,
       subtitle_detail: text(c.subtitle_detail, 40),

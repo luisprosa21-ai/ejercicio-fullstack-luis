@@ -4,7 +4,7 @@
  * todos los atractivos del inventario. Funciones puras: se prueban sin FFmpeg.
  */
 
-import { MAIN_ROOM_MAX_SHARE, ROOM_CAPS, isMinorRoom, roomKey, roomKind } from './rooms';
+import { BEDROOM_CAP_PER_ROOM, MAIN_ROOM_MAX_SHARE, ROOM_TYPE_CAPS, isMinorRoom, roomKey, roomTypeOf } from './rooms';
 
 export { normalizeRoom } from './rooms';
 
@@ -42,9 +42,14 @@ export interface ClipLike {
   block?: string;
   /** Estancia concreta; limita el tiempo acumulado en la misma estancia en clips seguidos. */
   room?: string;
+  /** Tipo de estancia (living, kitchen, bedroom, bathroom, exterior, other): topes en todo el reel. */
+  room_type?: string;
   continuous_shot?: boolean;
   /** El plano termina con un giro brusco de cámara (hacia puerta/pared): se recortan sus últimos 0.4 s. */
   ends_on_turn?: boolean;
+  /** Solo se leen para no encadenar planos limpios repetidos; el layout lo decide la dirección de arte. */
+  text_layout?: string;
+  subtitle_detail?: string;
 }
 
 /** Límites estrictos de duración por estilo visual (segundos). Si se pasan, sustituyen a importancia/plano secuencia. */
@@ -58,7 +63,7 @@ export interface DurationLimits {
 
 /** Máximo de un clip que no es el hook: el de su estancia si es secundaria y el estilo lo limita. */
 function clipMax(clip: ClipLike, limits: DurationLimits): number {
-  return limits.secondaryMax !== undefined && isMinorRoom(clip.room) ? Math.min(limits.max, limits.secondaryMax) : limits.max;
+  return limits.secondaryMax !== undefined && isMinorRoom(clip.room, clip.room_type) ? Math.min(limits.max, limits.secondaryMax) : limits.max;
 }
 
 export interface InventoryItem {
@@ -168,7 +173,8 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     if (raw.ends_on_turn && end - start > TURN_TRIM_SEC + MIN_CLIP_SEC / 2) end -= TURN_TRIM_SEC;
     const fitted = fitLength({ ...raw, importance: importanceOf(raw), start_sec: start, end_sec: end }, duration, accepted.length === 0, limits);
     const trimmed = trimAgainst(fitted, accepted);
-    if (trimmed && accepted.length < MAX_CLIPS) accepted.push(trimmed);
+    // Se admiten más clips de los finales: los topes por estancia liberan huecos antes de recortar a MAX_CLIPS.
+    if (trimmed && accepted.length < MAX_CLIPS * 2) accepted.push(trimmed);
   }
 
   // 1b) Fusión: clips consecutivos y cronológicos con hueco ≤ 1.2 s se unen si el resultado dura ≤ 7 s.
@@ -201,9 +207,15 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
   const inventoryTimes = (options.inventory ?? []).map((v) => Number(v.timestamp_sec)).filter(Number.isFinite);
   removeJumpCuts(accepted, maxSpan, inventoryTimes, limits);
 
-  // 1d) Tope global por estancia: 1 clip por estancia secundaria (baño, vestidor, despacho) y 2 para el
-  //     salón-comedor. Se conserva el clip que cubre un atractivo del inventario, luego el "hero".
+  // 1d) Tope por tipo de estancia en todo el reel (room_type): salón-comedor 2; cocina, baño y "other"
+  //     1; cada dormitorio 1. Se conserva el hook, el que cubre inventario, el hero y el primero.
   capRooms(accepted, inventoryTimes);
+
+  // 1e) Nunca dos planos limpios seguidos de la misma estancia sin copy: se descarta uno.
+  dropRepeatedCleanShots(accepted, inventoryTimes);
+
+  // 1f) Como mucho MAX_CLIPS, en el orden del plan (después de los topes, para no perder clips válidos).
+  if (accepted.length > MAX_CLIPS) accepted.splice(MAX_CLIPS);
 
   // 2) Cobertura del inventario: cada atractivo debe aparecer en algún clip.
   const coverage: CoverageReport[] = [];
@@ -329,18 +341,26 @@ function removeJumpCuts(clips: ClipLike[], maxSpan: number, inventoryTimes: numb
   }
 }
 
+/**
+ * Tope por tipo de estancia en TODO el reel (room_type, o deducido de "room"): salón-comedor 2; cocina,
+ * baño y "other" 1 por tipo; dormitorios 1 por dormitorio; exterior sin tope. Al pasarse se conserva el
+ * hook, luego el clip que cubre un atractivo del inventario (si no, el rescate lo volvería a añadir),
+ * luego el "hero" y, a igualdad, el que va antes en la narración. El resto se descarta.
+ */
 function capRooms(clips: ClipLike[], inventoryTimes: number[]): void {
-  const byRoom = new Map<string, number[]>();
+  const groups = new Map<string, { cap: number; indices: number[] }>();
   clips.forEach((c, i) => {
-    if (roomKind(c.room) === 'other') return;
-    const key = roomKey(c.room);
-    byRoom.set(key, [...(byRoom.get(key) ?? []), i]);
+    const type = roomTypeOf(c);
+    if (!type || type === 'exterior') return;
+    const key = type === 'bedroom' ? `bedroom:${roomKey(c.room)}` : type;
+    const cap = type === 'bedroom' ? BEDROOM_CAP_PER_ROOM : ROOM_TYPE_CAPS[type];
+    const group = groups.get(key) ?? { cap, indices: [] };
+    group.indices.push(i);
+    groups.set(key, group);
   });
   const drop = new Set<number>();
-  for (const indices of byRoom.values()) {
-    const cap = ROOM_CAPS[roomKind(clips[indices[0]].room) as 'main' | 'secondary'];
+  for (const { cap, indices } of groups.values()) {
     if (indices.length <= cap) continue;
-    // El hook (índice 0) siempre se conserva; después, por prioridad y por orden del plan.
     const ranked = [...indices].sort((a, b) =>
       a === 0 ? -1 : b === 0 ? 1 : keepScore(clips[b], inventoryTimes) - keepScore(clips[a], inventoryTimes) || a - b,
     );
@@ -349,8 +369,38 @@ function capRooms(clips: ClipLike[], inventoryTimes: number[]): void {
   for (let i = clips.length - 1; i >= 0; i--) if (drop.has(i)) clips.splice(i, 1);
 }
 
+const hasCopy = (c: ClipLike) => Boolean(c.caption?.trim() || c.subtitle_detail?.trim());
+const isCleanClip = (c: ClipLike) => c.text_layout === 'clean_no_text';
+
+/** Misma estancia: mismo "room" normalizado; sin nombre, mismo room_type (salvo exterior/other, demasiado amplios). */
+function sameRoom(a: ClipLike, b: ClipLike): boolean {
+  const ka = roomKey(a.room);
+  const kb = roomKey(b.room);
+  if (ka && kb) return ka === kb;
+  const ta = roomTypeOf(a);
+  return ta !== null && ta !== 'exterior' && ta !== 'other' && ta === roomTypeOf(b);
+}
+
+/**
+ * Dos "clean_no_text" seguidos de la MISMA estancia y ambos sin copy: sobra uno. Se descarta el segundo,
+ * salvo que solo él cubra un atractivo del inventario (entonces cae el primero). Los demás casos de
+ * planos limpios seguidos los resuelve la dirección de arte devolviendo texto a uno de ellos.
+ */
+function dropRepeatedCleanShots(clips: ClipLike[], inventoryTimes: number[]): void {
+  for (let i = 1; i < clips.length; ) {
+    const prev = clips[i - 1];
+    const cur = clips[i];
+    if (isCleanClip(prev) && isCleanClip(cur) && !hasCopy(prev) && !hasCopy(cur) && sameRoom(prev, cur)) {
+      const curOnly = inventoryTimes.some((t) => covers(cur, t)) && !inventoryTimes.some((t) => covers(prev, t));
+      clips.splice(curOnly && i - 1 > 0 ? i - 1 : i, 1);
+    } else {
+      i++;
+    }
+  }
+}
+
 function limitMainRoomShare(clips: ClipLike[], floor: number, protectedTimes: number[]): void {
-  const mainIdx = () => clips.map((_, i) => i).filter((i) => roomKind(clips[i].room) === 'main');
+  const mainIdx = () => clips.map((_, i) => i).filter((i) => roomTypeOf(clips[i]) === 'living');
   const sum = (idx: number[]) => idx.reduce((s, i) => s + len(clips[i]), 0);
   // main ≤ 30 % de (main + resto)  ⇔  main ≤ resto · 0.3 / 0.7
   const excess = () => {

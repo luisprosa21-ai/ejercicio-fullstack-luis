@@ -36,13 +36,52 @@ export function roomKind(room: string | undefined): RoomKind {
  * Estancia de menor peso para el ritmo: las secundarias (baño, aseo, vestidor, despacho/escritorio) y
  * cualquier dormitorio que no sea el principal. En warm y urban sus clips duran como mucho 2.5 s.
  */
-export function isMinorRoom(room: string | undefined): boolean {
+export function isMinorRoom(room: string | undefined, roomType?: string): boolean {
+  if (roomType === 'bathroom') return true;
   const n = normalizeRoom(room);
-  if (!n) return false;
-  return SECONDARY_ROOM.test(n) || (BEDROOM.test(n) && !MAIN_BEDROOM.test(n));
+  if (!n) return roomType === 'other';
+  return SECONDARY_ROOM.test(n) || (BEDROOM.test(n) && !MAIN_BEDROOM.test(n)) || (roomType === 'other' && !EXTERIOR.test(n));
 }
 
-/** Topes globales de clips por estancia. */
-export const ROOM_CAPS = { secondary: 1, main: 2 } as const;
+/** Tipo de estancia que devuelve la IA en cada clip ("room_type"). */
+export const ROOM_TYPES = ['living', 'kitchen', 'bedroom', 'bathroom', 'exterior', 'other'] as const;
+export type RoomType = (typeof ROOM_TYPES)[number];
+
+export function isRoomType(value: unknown): value is RoomType {
+  return typeof value === 'string' && (ROOM_TYPES as readonly string[]).includes(value);
+}
+
+const KITCHEN = /\b(cocina|office)\b/;
+const BATHROOM = /\b(bano|banos|aseo|aseos)\b/;
+const EXTERIOR = /\b(terraza|piscina|jardin|fachada|balcon|exterior|vistas|patio|porche|solarium|azotea|barbacoa|entrada)\b/;
+
+/**
+ * Tipo de estancia del clip: el "room_type" de la IA si es válido; si no (planes antiguos, modo demo
+ * u OpenAI sin el campo), se deduce del nombre libre "room". null si no hay ninguno de los dos.
+ */
+export function roomTypeOf(clip: { room?: string; room_type?: string }): RoomType | null {
+  if (isRoomType(clip.room_type)) return clip.room_type;
+  const n = normalizeRoom(clip.room);
+  if (!n) return null;
+  if (MAIN_ROOM.test(n)) return 'living';
+  if (KITCHEN.test(n)) return 'kitchen';
+  if (BATHROOM.test(n)) return 'bathroom';
+  if (BEDROOM.test(n)) return 'bedroom';
+  if (EXTERIOR.test(n)) return 'exterior';
+  return 'other';
+}
+
+/**
+ * Tope de clips en TODO el reel por tipo de estancia: salón-comedor 2; cocina, baño y "other"
+ * (vestidor, despacho...) 1 por tipo; dormitorios 1 por dormitorio (se distinguen por "room");
+ * exterior sin tope (terraza, piscina, vistas y fachada son lo que vende).
+ */
+export const ROOM_TYPE_CAPS: Record<Exclude<RoomType, 'exterior' | 'bedroom'>, number> = {
+  living: 2,
+  kitchen: 1,
+  bathroom: 1,
+  other: 1,
+};
+export const BEDROOM_CAP_PER_ROOM = 1;
 /** Peso máximo de la estancia principal en el metraje total. */
 export const MAIN_ROOM_MAX_SHARE = 0.3;
