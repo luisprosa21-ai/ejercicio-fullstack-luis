@@ -22,8 +22,9 @@ import {
   type PropertyData,
   type ReelPlan,
   type TokenUsage,
+  hasValidPrice,
 } from './openai.service';
-import { buildDemoPlan } from './demo.service';
+import { buildDemoPlan, parsePropertyInfo } from './demo.service';
 import { analyzePropertyWithGemini, resolveAiProvider } from './gemini.service';
 import { loadBrandConfig, type BrandConfig } from './brand';
 
@@ -131,6 +132,12 @@ async function runPipeline(
 ): Promise<void> {
   const job = jobs.get(jobId);
   if (!job) return;
+  // Contrato showPrice: si la nota no trae un precio válido, se fuerza a false antes de pedir el plan,
+  // para que el prompt, el plan y la end card no prometan un precio que no existe.
+  if (brand.showPrice && !hasValidPrice(parsePropertyInfo(propertyInfo).price)) {
+    console.warn(`[job ${jobId}] showPrice=true pero la nota no trae un precio válido: se trata como false.`);
+    brand = { ...brand, showPrice: false };
+  }
   try {
     updateJob(jobId, { status: 'processing', progress: 8, step: 'Analizando vídeo' });
     const info = await probeVideo(videoPath);

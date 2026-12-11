@@ -14,7 +14,7 @@ import {
   sanitizeArtDirection,
 } from './styles';
 import { DEFAULT_FALLBACK_ID, MUSIC_IDS, describeMusicForPrompt } from './config/musicCatalog';
-import { mentionsPrice, sanitizeCopy } from './copy';
+import { mentionsPrice, sanitizeCopy, sanitizeEndCard } from './copy';
 
 export { mentionsPrice } from './copy';
 
@@ -163,19 +163,24 @@ MONTAJE (nivel clip)
    "continuous_shot": true si el clip es un plano secuencia continuo que enlaza estancias contiguas en un mismo movimiento fluido (p. ej. del salón a la terraza); no debe partirse, pero respeta el máximo de la familia.
    "ends_on_turn": true si en los últimos 0.5 s del clip la cámara gira bruscamente hacia una puerta, una pared o la salida; mejor aún, termina el clip antes del giro (el sistema recorta 0.4 s si lo marcas).
    NUNCA uses la misma ventana o el mismo encuadre en dos clips distintos.
+   IN-POINTS LIMPIOS: "start_sec" va siempre DESPUÉS de que la cámara haya cruzado por completo el marco de la puerta y DESPUÉS de que la exposición automática del móvil se haya estabilizado (sin fogonazo ni oscurecimiento al girar hacia ventanas o exterior). Es crítico en el hook. No empieces nunca un clip sobre una pared blanca de pasillo ni con una puerta ocupando un tercio del encuadre.
+   TOPE POR ESTANCIA: estancias secundarias (baños, aseos, vestidores, despachos) como máximo 1 clip cada una, el de mejor punto focal estético (lavabo o encimera de diseño, nunca el inodoro). Estancia principal (salón-comedor) como máximo 2 clips y nunca más del 30 % del metraje total.
+   ANTI-JUMP-CUT: dos clips seguidos de la misma estancia deben estar separados al menos 3 s en el vídeo original; si no, únelos en un solo clip (sin pasar del máximo de la familia) o quédate solo con el mejor.
    Arco narrativo comercial obligatorio, no cronológico: Hook de impacto (exterior, vistas, piscina o salón luminoso) -> Zona social -> Zona privada (dormitorios, baños) -> Exterior/Extras -> Cierre.
 7. Descarta estrictamente planos feos o muertos: cuartos técnicos, lavadoras, depuradoras, pintura desconchada, garajes oscuros, pasillos vacíos, paredes sin interés, planos movidos o desenfocados.
 8. "transition_in" (cómo entra cada clip; el primero es siempre "cut"): "cut" cuando el clip pertenece al MISMO bloque o estancia que el anterior; una transición animada de la familia elegida (distinta de "cut") ÚNICAMENTE al saltar de un bloque comercial a otro. Usa solo transiciones permitidas para la familia: warm_minimal solo "cut" o "fade" corto (nunca wipe); urban_dynamic casi todo cortes secos, como mucho 2 "slideleft" en todo el reel y nunca seguidos.
 9. "text_layout": "center_bold" (titular grande centrado), "lower_third_left" (rótulo abajo a la izquierda), "top_badge" (bloque en la zona superior), "clean_no_text" (sin texto).
-   - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text", y al menos uno debe ser un clip "hero" (las mejores vistas o estancias amplias), para dar respiro visual y acabado cinematográfico. Nunca en el primer clip.
+   - Incluye OBLIGATORIAMENTE 1 o 2 clips "clean_no_text" (al menos 2, no seguidos y bien repartidos, si el reel tiene 7 clips o más; sobre todo en urban_dynamic), y al menos uno debe ser un clip "hero" (las mejores vistas o estancias amplias), para dar respiro visual y evitar la fatiga de lectura. Nunca en el primer clip.
+   - Nunca dos clips seguidos de la MISMA estancia con texto: el segundo va "clean_no_text".
    - Alterna layouts con coherencia: no repitas el mismo layout en clips seguidos.
 10. "text_animation": "fade_in", "slide_up" o "staggered" (titular y luego dato). Altérnalas con coherencia con la familia (pausadas en gama alta, ágiles en urbano).
 11. "caption": titular aspiracional o arquitectónico en español, MÁXIMO 5 palabras, sobre lo que se ve en ESE plano; cadena vacía si el layout es "clean_no_text". En el primer clip el titular mostrado es "hook_title", así que su caption puede quedar vacío.
    PROHIBIDO el copy literal de portal inmobiliario. Ejemplos de lo que NO se escribe: "Cocina americana totalmente equipada", "Dormitorio principal con armarios", "Baño completo recién reformado", "Salón luminoso con chimenea". Sí: "Donde empieza el día", "Luz que entra sin pedir permiso", "Cocinar mirando al salón".
 12. "subtitle_detail": dato secundario breve y real (MÁXIMO 4 palabras), p. ej. "3 hab. · 95 m²" o "Orientación sur"; cadena vacía si no aporta o si el clip es "clean_no_text".
    COPY DE CLIP: título y subtítulo solo hablan de lo que se VE en ese clip. Atributos fuera de cámara (parking, garaje, trastero, jardín que no aparece, precio) van solo en la "end_card". Nunca repitas la misma palabra ni la misma ciudad entre título y subtítulo (si el título dice "Creixell", el subtítulo no).
-13. "hook_title": titular breve y llamativo (máx. 7 palabras) para el primer clip, con las mismas reglas de copy.
-14. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.`;
+13. "hook_title": titular del primer clip de MÁXIMO 4 palabras (cabe en 1–2 líneas y no tapa el punto focal: vistas, piscina, fachada), con las mismas reglas de copy.
+14. "end_card": headline (máx. 6 palabras), details_line construida SOLO con datos no nulos de "property" separados por " · " (p. ej. "350.000 € · 3 hab · 2 baños · 120 m²"); si no hay datos, cadena vacía. Nunca escribas "Sin dato", "N/D" ni similares. cta: llamada a la acción breve.
+   Sin repeticiones léxicas: la end card no repite la ciudad ni los sustantivos emotivos ("refugio", "hogar", "oasis", "paraíso"...) usados en los últimos clips, y la ciudad no aparece a la vez en headline y en details_line.`;
 
 /** Las reglas de marca van al final del prompt para que prevalezcan sobre las genéricas de arriba. */
 const withRules = (base: string, rules: string[]) =>
@@ -483,6 +488,15 @@ export function normalizePlan(raw: unknown): ReelPlan {
     { price: property.price, visible: valueInventory.map((v: { item: string }) => v.item) },
   );
   const selectedMusicId = typeof r.selected_music_id === 'string' && MUSIC_IDS.includes(r.selected_music_id) ? r.selected_music_id : '';
+  const closing = sanitizeEndCard(
+    {
+      headline: text(endCard.headline, 60) || fallbackHeadline || 'Tu próximo hogar',
+      details_line: safeDetailsLine(text(endCard.details_line, 120), property),
+      cta: text(endCard.cta, 40) || 'Pide información por DM',
+    },
+    copy.clips,
+    { location: property.location, price: property.price },
+  );
 
   return {
     property,
@@ -497,12 +511,8 @@ export function normalizePlan(raw: unknown): ReelPlan {
     selected_music_id: selectedMusicId,
     music_reason: text(r.music_reason, 160),
     hook_title: copy.hook_title,
-    clips: copy.clips,
-    end_card: {
-      headline: text(endCard.headline, 60) || fallbackHeadline || 'Tu próximo hogar',
-      details_line: safeDetailsLine(text(endCard.details_line, 120), property),
-      cta: text(endCard.cta, 40) || 'Pide información por DM',
-    },
+    clips: closing.clips,
+    end_card: closing.end_card,
   };
 }
 
@@ -528,13 +538,19 @@ export function buildDetailsLine(p: PropertyData, opts: { showPrice?: boolean } 
  * La marca se aplica también en código: el prompt pide no mostrar el precio y usar el CTA exacto,
  * pero un modelo puede desobedecer y en un reel publicado eso no es aceptable.
  */
+export function hasValidPrice(price: number | null | undefined): price is number {
+  return typeof price === 'number' && Number.isFinite(price) && price > 0;
+}
+
 export function applyBrandToPlan(plan: ReelPlan, brand?: BrandConfig): ReelPlan {
   if (!brand) return plan;
   const { property } = plan;
   const fallbackHook = [property.type, property.location ? `en ${property.location}` : null].filter(Boolean).join(' ');
   const result: ReelPlan = { ...plan, clips: plan.clips.map((c) => ({ ...c })), end_card: { ...plan.end_card } };
 
-  if (!brand.showPrice) {
+  // Contrato showPrice: sin un precio válido no hay nada que mostrar, así que se trata como false.
+  const showPrice = brand.showPrice && hasValidPrice(property.price);
+  if (!showPrice) {
     if (mentionsPrice(result.hook_title, property.price)) result.hook_title = fallbackHook || 'Descubre este inmueble';
     for (const clip of result.clips) {
       if (mentionsPrice(clip.caption, property.price)) clip.caption = '';
@@ -548,12 +564,14 @@ export function applyBrandToPlan(plan: ReelPlan, brand?: BrandConfig): ReelPlan 
     const kept = parts.filter((part) => !mentionsPrice(part, property.price));
     result.end_card.details_line = kept.length ? kept.join(' · ') : buildDetailsLine(property, { showPrice: false });
   }
-  if (brand.showPrice && property.price !== null && !mentionsPrice(result.end_card.details_line, property.price)) {
+  if (showPrice && property.price !== null && !mentionsPrice(result.end_card.details_line, property.price)) {
     const price = buildDetailsLine({ ...property, rooms: null, bathrooms: null, area_m2: null, location: null });
     result.end_card.details_line = [price, result.end_card.details_line].filter(Boolean).join(' · ');
   }
   if (brand.ctaText) result.end_card.cta = brand.ctaText;
-  return result;
+  // Los cambios de marca (titular de respaldo, precio) pueden reintroducir la ciudad: se vuelve a limpiar.
+  const closing = sanitizeEndCard(result.end_card, result.clips, { location: property.location, price: property.price });
+  return { ...result, end_card: closing.end_card, clips: closing.clips };
 }
 
 function toAppError(err: unknown): AppError {

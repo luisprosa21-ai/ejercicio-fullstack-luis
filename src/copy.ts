@@ -7,7 +7,10 @@
 
 export const CAPTION_MAX_WORDS = 5;
 export const SUBTITLE_MAX_WORDS = 4;
-export const HOOK_MAX_WORDS = 7;
+/** Hook centrado: 4 palabras como máximo para que quepa en 1–2 líneas sin tapar el punto focal. */
+export const HOOK_MAX_WORDS = 4;
+/** Clips finales que no pueden repetir ciudad ni sustantivos emotivos de la end card. */
+export const END_CARD_LOOKBACK = 3;
 
 const PRICE_PATTERN =
   /(?:\d{1,3}(?:[.\s]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:k|mil|millones?|m)?\s*(?:€|eur(?:os)?\b)(?:\s*\/\s*mes)?|€\s*\d[\d.,]*(?:\s*(?:k|mil))?/i;
@@ -96,7 +99,7 @@ function mentionsOffCamera(s: string, visible: string): boolean {
 
 export interface CopyClip {
   caption: string;
-  subtitle_detail: string;
+  subtitle_detail?: string;
   text_layout?: string;
 }
 
@@ -138,7 +141,7 @@ export function sanitizeCopy<C extends CopyClip>(
     // Partes del subtítulo: fuera precio, extras que no se ven, clichés y palabras ya dichas en el título.
     const title = i === 0 ? hook : caption;
     const titleWords = contentWords(title);
-    const parts = splitParts(dropPrice(clip.subtitle_detail, `subtítulo clip ${i + 1}`)).filter((part) => {
+    const parts = splitParts(dropPrice(clip.subtitle_detail ?? '', `subtítulo clip ${i + 1}`)).filter((part) => {
       if (mentionsPrice(part, ctx.price) || mentionsOffCamera(part, visible) || isPortalCopy(part)) return false;
       const repeated = [...contentWords(part)].some((w) => titleWords.has(w));
       if (repeated) warnings.push(`palabra repetida entre título y subtítulo en clip ${i + 1}: "${title}" / "${part}"`);
@@ -150,4 +153,62 @@ export function sanitizeCopy<C extends CopyClip>(
 
   for (const w of warnings) console.warn(`[copy] ${w}`);
   return { hook_title: hook || plan.hook_title, clips, warnings };
+}
+
+/** Sustantivos emotivos que cansan si se repiten entre los últimos clips y la end card. */
+const EMOTIVE_NOUNS = [
+  'refugio', 'hogar', 'oasis', 'paraiso', 'santuario', 'rincon', 'remanso', 'joya', 'sueno', 'eden',
+  'retiro', 'escapada', 'nido', 'tesoro', 'encanto', 'calma', 'templo', 'capricho',
+].map((w) => w.replace(/(es|s)$/, ''));
+
+export interface EndCardCopy {
+  headline: string;
+  details_line: string;
+  cta: string;
+}
+
+/**
+ * Sin repeticiones léxicas al cierre:
+ * - la ciudad no aparece a la vez en el headline y en details_line (se quita la parte de details_line);
+ * - los últimos clips no repiten la ciudad ni los sustantivos emotivos de la end card (se quita el
+ *   título o la parte del subtítulo que los repite; la end card manda porque es lo último que se lee).
+ */
+export function sanitizeEndCard<C extends CopyClip>(
+  endCard: EndCardCopy,
+  clips: C[],
+  ctx: { location: string | null; price: number | null },
+): { end_card: EndCardCopy; clips: C[]; warnings: string[] } {
+  const warnings: string[] = [];
+  const headlineWords = contentWords(endCard.headline);
+  const cityWords = contentWords(ctx.location ?? '');
+
+  const parts = splitParts(endCard.details_line).filter((part) => {
+    if (mentionsPrice(part, ctx.price)) return true;
+    const repeated = [...contentWords(part)].some((w) => headlineWords.has(w));
+    if (repeated) warnings.push(`end card: "${part}" repite el headline "${endCard.headline}"`);
+    return !repeated;
+  });
+  const end_card = { ...endCard, details_line: parts.join(' · ') };
+
+  const closing = new Set(
+    [...contentWords(`${end_card.headline} ${end_card.details_line}`)].filter((w) => cityWords.has(w) || EMOTIVE_NOUNS.includes(w)),
+  );
+  const from = Math.max(1, clips.length - END_CARD_LOOKBACK);
+  const out = clips.map((clip, i) => {
+    if (i < from || !closing.size) return clip;
+    const hits = (text: string) => [...contentWords(text)].some((w) => closing.has(w));
+    let { caption, subtitle_detail } = clip;
+    if (caption && hits(caption)) {
+      warnings.push(`clip ${i + 1}: "${caption}" repite la end card`);
+      caption = '';
+    }
+    if (subtitle_detail && hits(subtitle_detail)) {
+      subtitle_detail = splitParts(subtitle_detail).filter((part) => !hits(part)).join(' · ');
+      warnings.push(`clip ${i + 1}: subtítulo recortado por repetir la end card`);
+    }
+    return { ...clip, caption, subtitle_detail };
+  });
+
+  for (const w of warnings) console.warn(`[copy] ${w}`);
+  return { end_card, clips: out, warnings };
 }
