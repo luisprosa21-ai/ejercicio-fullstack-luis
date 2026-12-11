@@ -72,17 +72,17 @@ export function roomTypeOf(clip: { room?: string; room_type?: string }): RoomTyp
 }
 
 /**
- * Tope de clips en TODO el reel por tipo de estancia: salón-comedor 2; cocina, baño y "other"
- * (vestidor, despacho...) 1 por tipo; dormitorios 1 por dormitorio (se distinguen por "room");
- * exterior sin tope (terraza, piscina, vistas y fachada son lo que vende).
+ * Tope de clips en TODO el reel por tipo de estancia: salón-comedor 2; cocina y baño 1 por tipo;
+ * dormitorios y "other" 1 por estancia (se distinguen por "room": un vestidor y una bodega son dos
+ * extras distintos y no compiten); exterior sin tope (terraza, piscina, vistas y fachada son lo que vende).
  */
-export const ROOM_TYPE_CAPS: Record<Exclude<RoomType, 'exterior' | 'bedroom'>, number> = {
+export const ROOM_TYPE_CAPS: Record<Exclude<RoomType, 'exterior' | 'bedroom' | 'other'>, number> = {
   living: 2,
   kitchen: 1,
   bathroom: 1,
-  other: 1,
 };
-export const BEDROOM_CAP_PER_ROOM = 1;
+/** Tope por estancia concreta para los tipos que se cuentan por "room" (dormitorios y "other"). */
+export const PER_ROOM_CAP = 1;
 /**
  * QUALITY GATE determinista: zonas de servicio o de transición que nunca van en un clip salvo que la
  * nota del cliente las pida. Se reconocen por el nombre de la estancia ("room") o del atractivo del

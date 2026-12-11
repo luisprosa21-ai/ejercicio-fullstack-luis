@@ -5,7 +5,7 @@
  */
 
 import {
-  BEDROOM_CAP_PER_ROOM,
+  PER_ROOM_CAP,
   MAIN_ROOM_MAX_SHARE,
   ROOM_TYPE_CAPS,
   briefingAllows,
@@ -221,8 +221,8 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
   const inventoryTimes = (options.inventory ?? []).map((v) => Number(v.timestamp_sec)).filter(Number.isFinite);
   removeJumpCuts(accepted, maxSpan, inventoryTimes, limits);
 
-  // 1d) Tope por tipo de estancia en todo el reel (room_type): salón-comedor 2; cocina, baño y "other"
-  //     1; cada dormitorio 1. Se conserva el hook, el que cubre inventario, el hero y el primero.
+  // 1d) Tope por tipo de estancia en todo el reel (room_type): salón-comedor 2; cocina y baño 1; cada
+  //     dormitorio y cada estancia "other" 1. Se conserva el hook, el que cubre inventario, el hero y el primero.
   capRooms(accepted, inventoryTimes);
 
   // 1e) Nunca dos planos limpios seguidos de la misma estancia sin copy: se descarta uno.
@@ -362,8 +362,8 @@ function removeJumpCuts(clips: ClipLike[], maxSpan: number, inventoryTimes: numb
 }
 
 /**
- * Tope por tipo de estancia en TODO el reel (room_type, o deducido de "room"): salón-comedor 2; cocina,
- * baño y "other" 1 por tipo; dormitorios 1 por dormitorio; exterior sin tope. Al pasarse se conserva el
+ * Tope por tipo de estancia en TODO el reel (room_type, o deducido de "room"): salón-comedor 2; cocina y
+ * baño 1 por tipo; dormitorios y "other" 1 por estancia; exterior sin tope. Al pasarse se conserva el
  * hook, luego el clip que cubre un atractivo del inventario (si no, el rescate lo volvería a añadir),
  * luego el "hero" y, a igualdad, el que va antes en la narración. El resto se descarta.
  */
@@ -372,8 +372,10 @@ function capRooms(clips: ClipLike[], inventoryTimes: number[]): void {
   clips.forEach((c, i) => {
     const type = roomTypeOf(c);
     if (!type || type === 'exterior') return;
-    const key = type === 'bedroom' ? `bedroom:${roomKey(c.room)}` : type;
-    const cap = type === 'bedroom' ? BEDROOM_CAP_PER_ROOM : ROOM_TYPE_CAPS[type];
+    // Dormitorios y "other" (vestidor, bodega, despacho...) cuentan por estancia; el resto, por tipo.
+    const perRoom = type === 'bedroom' || type === 'other';
+    const key = perRoom ? `${type}:${roomKey(c.room)}` : type;
+    const cap = perRoom ? PER_ROOM_CAP : ROOM_TYPE_CAPS[type];
     const group = groups.get(key) ?? { cap, indices: [] };
     group.indices.push(i);
     groups.set(key, group);
