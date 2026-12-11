@@ -4,6 +4,10 @@
  * todos los atractivos del inventario. Funciones puras: se prueban sin FFmpeg.
  */
 
+import { MAIN_ROOM_MAX_SHARE, ROOM_CAPS, roomKey, roomKind } from './rooms';
+
+export { normalizeRoom } from './rooms';
+
 export type Importance = 'hero' | 'standard';
 
 export const IMPORTANCE_DURATION: Record<Importance, { min: number; max: number }> = {
@@ -19,6 +23,8 @@ export const CONTINUOUS_MAX_SEC = 6.5;
 export const MERGE = { maxGapSec: 1.2, maxSpanSec: 7.0 };
 
 export const TOTAL_DURATION = { min: 25, max: 38 };
+/** Separación mínima en el vídeo original entre dos clips seguidos de la misma estancia (anti-jump-cut). */
+export const JUMP_CUT_MIN_GAP_SEC = 3;
 /** Máximo acumulado en una misma estancia en clips consecutivos (120 fotogramas a 30 fps). */
 export const SAME_ROOM_MAX_SEC = 4.0;
 /** Recorte del final de un clip que acaba en un giro brusco de cámara hacia puerta o pared. */
@@ -181,6 +187,15 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     }
   }
 
+  // 1c) Anti-jump-cut: dos clips seguidos de la misma estancia a menos de 3 s en el vídeo original se
+  //     funden (si son cronológicos y caben en el máximo del estilo) o se descarta el peor de los dos.
+  const inventoryTimes = (options.inventory ?? []).map((v) => Number(v.timestamp_sec)).filter(Number.isFinite);
+  removeJumpCuts(accepted, maxSpan, inventoryTimes);
+
+  // 1d) Tope global por estancia: 1 clip por estancia secundaria (baño, vestidor, despacho) y 2 para el
+  //     salón-comedor. Se conserva el clip que cubre un atractivo del inventario, luego el "hero".
+  capRooms(accepted, inventoryTimes);
+
   // 2) Cobertura del inventario: cada atractivo debe aparecer en algún clip.
   const coverage: CoverageReport[] = [];
   for (const item of options.inventory ?? []) {
@@ -239,25 +254,104 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
   //     un atractivo del inventario.
   limitSameRoom(accepted, limits?.min ?? MIN_CLIP_SEC, protectedTimes);
 
+  // 3c) El salón-comedor no supera el 30 % del metraje: se acortan sus clips y, si no basta, se
+  //     descarta el segundo (salvo que proteja un atractivo).
+  limitMainRoomShare(accepted, limits?.min ?? MIN_CLIP_SEC, protectedTimes);
+
   // 4) Red de seguridad: con menos de 3 clips válidos se reparte el vídeo uniformemente.
   const clips = accepted.length >= 3 || (duration < 8 && accepted.length >= 1) ? accepted : fallbackClips(input, duration, limits);
   return { clips, coverage, totalSec: round2(clips.reduce((s, c) => s + len(c), 0)) };
 }
 
-export function normalizeRoom(room: string | undefined): string {
-  return (room ?? '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
+/** Distancia en el vídeo original entre dos intervalos (0 si se solapan). */
+function distance(a: ClipLike, b: ClipLike): number {
+  return Math.max(0, b.start_sec - a.end_sec, a.start_sec - b.end_sec);
+}
+
+/** Prioridad para conservar un clip cuando hay que elegir: cubre inventario > hero > orden del plan. */
+function keepScore(c: ClipLike, inventoryTimes: number[]): number {
+  return (inventoryTimes.some((t) => covers(c, t)) ? 2 : 0) + (importanceOf(c) === 'hero' ? 1 : 0);
+}
+
+function removeJumpCuts(clips: ClipLike[], maxSpan: number, inventoryTimes: number[]): void {
+  for (let i = 0; i < clips.length - 1; ) {
+    const cur = clips[i];
+    const next = clips[i + 1];
+    const room = roomKey(cur.room);
+    if (!room || room !== roomKey(next.room) || distance(cur, next) >= JUMP_CUT_MIN_GAP_SEC) {
+      i++;
+      continue;
+    }
+    const chronological = next.start_sec >= cur.end_sec - MAX_OVERLAP_SEC;
+    if (i > 0 && chronological && next.end_sec - cur.start_sec <= maxSpan) {
+      clips[i] = {
+        ...cur,
+        end_sec: round2(next.end_sec),
+        importance: importanceOf(cur) === 'hero' || importanceOf(next) === 'hero' ? 'hero' : 'standard',
+        continuous_shot: true,
+        caption: cur.caption || next.caption,
+        ends_on_turn: next.ends_on_turn,
+      };
+      clips.splice(i + 1, 1);
+    } else if (i > 0 && keepScore(next, inventoryTimes) > keepScore(cur, inventoryTimes)) {
+      // El segundo es mejor (cubre un atractivo o es hero): se queda él. El hook nunca se descarta.
+      clips.splice(i, 1);
+    } else {
+      clips.splice(i + 1, 1);
+    }
+  }
+}
+
+function capRooms(clips: ClipLike[], inventoryTimes: number[]): void {
+  const byRoom = new Map<string, number[]>();
+  clips.forEach((c, i) => {
+    if (roomKind(c.room) === 'other') return;
+    const key = roomKey(c.room);
+    byRoom.set(key, [...(byRoom.get(key) ?? []), i]);
+  });
+  const drop = new Set<number>();
+  for (const indices of byRoom.values()) {
+    const cap = ROOM_CAPS[roomKind(clips[indices[0]].room) as 'main' | 'secondary'];
+    if (indices.length <= cap) continue;
+    // El hook (índice 0) siempre se conserva; después, por prioridad y por orden del plan.
+    const ranked = [...indices].sort((a, b) =>
+      a === 0 ? -1 : b === 0 ? 1 : keepScore(clips[b], inventoryTimes) - keepScore(clips[a], inventoryTimes) || a - b,
+    );
+    ranked.slice(cap).forEach((i) => drop.add(i));
+  }
+  for (let i = clips.length - 1; i >= 0; i--) if (drop.has(i)) clips.splice(i, 1);
+}
+
+function limitMainRoomShare(clips: ClipLike[], floor: number, protectedTimes: number[]): void {
+  const mainIdx = () => clips.map((_, i) => i).filter((i) => roomKind(clips[i].room) === 'main');
+  const sum = (idx: number[]) => idx.reduce((s, i) => s + len(clips[i]), 0);
+  // main ≤ 30 % de (main + resto)  ⇔  main ≤ resto · 0.3 / 0.7
+  const excess = () => {
+    const main = sum(mainIdx());
+    const rest = clips.reduce((s, c) => s + len(c), 0) - main;
+    return main - rest * (MAIN_ROOM_MAX_SHARE / (1 - MAIN_ROOM_MAX_SHARE));
+  };
+  for (const i of [...mainIdx()].reverse()) {
+    const over = excess();
+    if (over <= 0.01) return;
+    const c = clips[i];
+    const shrink = Math.min(over, len(c) - floor);
+    if (shrink <= 0) continue;
+    const keepsEnd = protectedTimes.some((t) => covers(c, t) && t > c.start_sec + len(c) / 2) || c.ends_on_turn;
+    clips[i] = keepsEnd ? { ...c, start_sec: round2(c.start_sec + shrink) } : { ...c, end_sec: round2(c.end_sec - shrink) };
+  }
+  const idx = mainIdx();
+  if (excess() > 0.01 && idx.length > 1) {
+    const victim = [...idx].reverse().find((i) => i > 0 && !protectedTimes.some((t) => covers(clips[i], t)));
+    if (victim !== undefined) clips.splice(victim, 1);
+  }
 }
 
 function limitSameRoom(clips: ClipLike[], floor: number, protectedTimes: number[]): void {
   for (let i = 1; i < clips.length; ) {
-    const room = normalizeRoom(clips[i].room);
+    const room = roomKey(clips[i].room);
     let j = i;
-    while (room && j + 1 < clips.length && normalizeRoom(clips[j + 1].room) === room) j++;
+    while (room && j + 1 < clips.length && roomKey(clips[j + 1].room) === room) j++;
     if (j > i) {
       const run = () => clips.slice(i, j + 1).reduce((s, c) => s + len(c), 0);
       for (let k = j; k >= i && run() > SAME_ROOM_MAX_SEC + 0.01; k--) {
