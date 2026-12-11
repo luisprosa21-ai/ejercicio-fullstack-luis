@@ -71,7 +71,9 @@ Al arrancar, la consola muestra la configuración activa, por ejemplo `[config] 
   - `urban_dynamic`: Montserrat 800 en mayúsculas + Inter, cortes secos (como mucho 2 slides de 8 fotogramas, nunca seguidos), titular con spring, píldora y barra de progreso en `primaryColor`. Entra en la end card con corte.
   - `warm_minimal`: Cormorant Garamond + DM Sans, solo corte o fundido de 9 fotogramas (sin wipes) y una línea lateral fina de 3 px.
   - `bold_showcase` usa la plantilla urban.
-  - Las tres respetan `layout` (`center_bold`, `top_badge`, `lower_third_left`) y ponen siempre un **scrim** detrás del texto: degradado inferior en el lower third, superior en el badge y radial en el centrado, más una sombra de texto sutil. El lower third queda a ≥ 260 px del borde inferior y ≥ 140 px del derecho.
+  - Las tres respetan `layout` (`center_bold`, `top_badge`, `lower_third_left`) y ponen siempre un **scrim** detrás del texto: degradado inferior en el lower third, superior en el badge y radial en el centrado. Urban y warm usan una versión algo más densa y una sombra de texto más fuerte para paredes blancas y techos iluminados. El lower third queda a ≥ 260 px del borde inferior y ≥ 140 px del derecho.
+  - `top_badge` va arriba a la derecha, alineado a la derecha, para no competir con el logo (arriba a la izquierda).
+  - El titular `center_bold` nunca pasa de 2 líneas: se parte en dos líneas equilibradas sin salto automático y el cuerpo se reduce hasta que la más larga quepa en 840 px.
   - **Fuentes**: autoalojadas en `public/fonts/` (OFL, subconjunto latino con €, ² y ·) y cargadas con `staticFile()`: funcionan sin red en Studio y en el render. Si la agencia deja sus fuentes en `assets/fonts/` (`editorial.ttf`, `bold.ttf`, `regular.ttf`), esas tienen prioridad.
   - **End card** (90 fotogramas): fondo con un fotograma del clip hero desenfocado (`blur(18px) scale(1.08)`) y un velo oscuro de la familia (`rgba(22,18,15,0.72)` warm, `rgba(12,14,18,0.76)` urban). `primaryColor` solo como acento (divisor y botón CTA). El CTA nunca se parte (`white-space: nowrap`) y reduce el cuerpo si pasa de 28 caracteres; los datos se parten solo entre "·".
   - Logo con `opacity: 0.9` y música con fades de 0.5 s y 1.2 s.
@@ -110,7 +112,8 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
 - **Bloques comerciales** (`block`): Zona social → Exterior / Atractivos → Cocina → Zona privada…, en el orden que mejor venda. Los clips de un bloque van seguidos.
 - **Planos secuencia** (`continuous_shot`): el paso de una estancia contigua a otra en un mismo movimiento se mantiene como un solo clip, sin pasar del máximo de la familia.
 - **Cortes limpios**: ningún clip empieza ni termina en un giro rápido, con desenfoque, enfocando al suelo o cruzando una puerta. Si el final gira hacia una puerta o pared, el modelo marca `ends_on_turn` y el validador recorta 0.4 s.
-- **Copy** (`src/copy.ts`, también en código): títulos aspiracionales de ≤ 5 palabras y subtítulos de ≤ 4; nada de copy de portal ("Cocina americana totalmente equipada"…); solo lo que se ve en el clip (parking, garaje, trastero o precio van a la end card); nunca la misma palabra o ciudad en título y subtítulo. Con `showPrice: true` el precio se garantiza en `details_line`.
+- **Aire visual**: 1–2 planos `clean_no_text`; desde 7 clips, al menos 2, no seguidos y repartidos (3 como mucho desde 10). Nunca dos textos seguidos sobre la misma estancia.
+- **Copy** (`src/copy.ts`, también en código): hook de ≤ 4 palabras (1–2 líneas), títulos aspiracionales de ≤ 5 palabras y subtítulos de ≤ 4; nada de copy de portal ("Cocina americana totalmente equipada"…); solo lo que se ve en el clip (parking, garaje, trastero o precio van a la end card); nunca la misma palabra o ciudad en título y subtítulo. Con `showPrice: true` el precio se garantiza en `details_line`; si la nota no trae un precio válido, `showPrice` se trata como `false` en todo el trabajo. La end card no repite la ciudad entre headline y `details_line`, y los 3 últimos clips no repiten la ciudad ni sustantivos emotivos ("refugio", "hogar", "oasis"…) de la end card.
 - **Transiciones**: dentro de un bloque siempre `cut`; la transición animada de la familia solo al cambiar de bloque. Se impone en código (`sanitizeArtDirection`), no depende de que el modelo obedezca.
 
 ## Análisis: muestreo, inventario y ritmo
@@ -119,6 +122,9 @@ Remotion es gratuito para particulares y organizaciones de hasta 3 personas. A p
 - **Inventario** (`value_inventory`): gpt-5.4 lista primero cada atractivo con su timestamp. Si ningún clip lo cubre, el validador añade uno alrededor de ese instante; el resumen indica cuáles estaban cubiertos, cuáles se añadieron y cuáles faltan.
 - **Ritmo estricto por familia** (30 fps): `urban_dynamic` 45–84 fotogramas (solo el hook llega a 90), `warm_minimal` 60–105, `editorial_luxury` 75–120. `importance` decide si un clip va a la parte alta (`hero`) o baja (`standard`) del rango. Total 25–38 s.
 - **Anti-monotonía**: como mucho 120 fotogramas seguidos en la misma estancia (`room`) y un plano limpio justo después del hook no pasa de 90.
+- **Tope por estancia** (`src/rooms.ts`): 1 clip por estancia secundaria (baño, aseo, vestidor, despacho) y 2 para el salón-comedor, que además no pasa del 30 % del metraje. Se conserva el clip que cubre un atractivo del inventario y, después, el `hero`.
+- **Anti-jump-cut**: dos clips seguidos de la misma estancia a menos de 3 s en el vídeo original se funden (si caben en el máximo del estilo) o se descarta el peor.
+- **In-points limpios** (prompt): cada clip empieza con el marco de la puerta ya cruzado y la exposición del móvil estabilizada; nunca sobre una pared blanca de pasillo.
 - **Validador** (`src/clips.ts`):
   - Ningún solape supera 0.3 s ni se repite un intervalo.
   - Se descartan los clips de menos de 1.5 s.
