@@ -227,6 +227,10 @@
         </label>
 
         <div class="demo-note show" id="geminiNote" hidden></div>
+        <div id="accessRow" hidden>
+          <label for="accessKey">Clave de acceso del servidor <span class="hint">(se guarda solo en esta pestaña)</span></label>
+          <input id="accessKey" type="password" autocomplete="off" spellcheck="false" />
+        </div>
         <label for="apiKey" id="apiKeyLabel">OpenAI API Key <span class="hint">(se usa solo para esta petición)</span></label>
         <div class="key-row" id="apiKeyRow">
           <input id="apiKey" name="apiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" required />
@@ -304,11 +308,19 @@
     let selectedFile = null;
     let pollTimer = null;
     let aiProvider = 'openai';
+    let authRequired = false;
+    // La clave de acceso se guarda solo en esta pestaña (sessionStorage), nunca en localStorage.
+    const savedAccessKey = () => { try { return sessionStorage.getItem('reelAccessKey') || ''; } catch { return ''; } };
 
     fetch('/api/config')
       .then((r) => r.json())
       .then((cfg) => {
         if (cfg.demoEnabled) $('demoToggle').hidden = false;
+        if (cfg.authRequired) {
+          authRequired = true;
+          $('accessRow').hidden = false;
+          $('accessKey').value = savedAccessKey();
+        }
         if (cfg.aiProvider === 'gemini') {
           // Gemini usa la clave del servidor: el campo de OpenAI sobra.
           aiProvider = 'gemini';
@@ -428,6 +440,11 @@
       if (!selectedFile) return showError({ code: 'NO_VIDEO', message: 'Selecciona un vídeo del inmueble.' });
       if (propertyInfo.length < 10) return showError({ code: 'INVALID_PROPERTY_INFO', message: 'Describe el inmueble con al menos 10 caracteres.' });
 
+      const accessKey = $('accessKey').value.trim();
+      if (authRequired && !accessKey) return showError({ code: 'UNAUTHORIZED', message: 'Introduce la clave de acceso del servidor.' });
+      try { if (accessKey) sessionStorage.setItem('reelAccessKey', accessKey); } catch {}
+      const authHeaders = accessKey ? { 'X-API-Key': accessKey } : {};
+
       setBusy(true);
       if (!demo && aiProvider !== 'gemini') {
         // Validación previa de la key (sin coste de tokens) para no esperar a subir un vídeo pesado y fallar después.
@@ -435,7 +452,7 @@
         try {
           const check = await fetch('/api/check-key', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...authHeaders },
             body: JSON.stringify({ apiKey }),
           });
           if (!check.ok) {
@@ -466,6 +483,7 @@
       // XHR en lugar de fetch para poder mostrar el progreso real de subida.
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/process');
+      if (accessKey) xhr.setRequestHeader('X-API-Key', accessKey);
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) setProgress((ev.loaded / ev.total) * 15, `Subiendo vídeo… ${Math.round((ev.loaded / ev.total) * 100)}%`);
       };
@@ -585,8 +603,14 @@
         items.push(cov);
       }
       $('clips').replaceChildren(...items, end);
-      $('engineNote').textContent = s.engine_warning || '';
-      $('engineNote').classList.toggle('show', Boolean(s.engine_warning));
+      // Avisos de fiabilidad: cifras corregidas con la nota, nota sospechosa, render y auditoría del MP4.
+      const notes = s.warnings?.length ? s.warnings : s.engine_warning ? [s.engine_warning] : [];
+      $('engineNote').replaceChildren(...notes.map((w) => {
+        const line = document.createElement('div');
+        line.textContent = `⚠ ${w}`;
+        return line;
+      }));
+      $('engineNote').classList.toggle('show', notes.length > 0);
 
       const u = s.usage;
       const aiLabel = s.ai && s.ai.provider !== 'demo' ? `IA: ${s.ai.provider}${s.ai.model ? ` (${s.ai.model})` : ''} — ` : '';
@@ -604,7 +628,9 @@
           : '') +
         (u.details?.cached_tokens ? ` · ${fmt.format(u.details.cached_tokens)} en caché` : '') +
         ` · ${fmt.format(u.total_tokens)} total` +
-        (u.strategy ? ` · modo: ${u.strategy}` : '');
+        (u.strategy ? ` · modo: ${u.strategy}` : '') +
+        (s.ai?.thinking_level ? ` · razonamiento: ${s.ai.thinking_level}` : '') +
+        (s.audit?.loudness?.integrated_lufs != null ? ` · sonoridad ${s.audit.loudness.integrated_lufs} LUFS` : '');
     }
   </script>
 </body>

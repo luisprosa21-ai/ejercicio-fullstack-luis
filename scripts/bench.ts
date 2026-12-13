@@ -8,8 +8,9 @@
  *   npm run bench -- --only atico --golden
  *   npm run bench -- --url http://localhost:3000 --label antes-fase1
  *
- * El análisis lo decide la configuración del servidor (AI_PROVIDER). Si el servidor usa OpenAI, la key
- * se lee de OPENAI_API_KEY en el entorno del script y solo viaja en la petición: nunca se escribe.
+ * El análisis lo decide la configuración del servidor (AI_PROVIDER, GEMINI_THINKING_LEVEL...). Si el
+ * servidor usa OpenAI, la key se lee de OPENAI_API_KEY en el entorno del script y solo viaja en la
+ * petición: nunca se escribe. Si el servidor exige clave de acceso, se lee de APP_API_KEY (o de .env).
  */
 import { cpSync, existsSync, mkdirSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -43,6 +44,17 @@ const golden = flag('golden');
 const runsDir = path.resolve(ROOT, process.env.RUNS_DIR?.trim() || 'runs');
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Clave de acceso del servidor: entorno del script o, si no, la línea APP_API_KEY del .env del proyecto. */
+function accessKey(): string {
+  if (process.env.APP_API_KEY?.trim()) return process.env.APP_API_KEY.trim();
+  try {
+    const line = readFileSync(path.join(ROOT, '.env'), 'utf8').split(/\r?\n/).find((l) => /^\s*APP_API_KEY\s*=/.test(l));
+    return line ? line.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '') : '';
+  } catch {
+    return '';
+  }
+}
 const stamp = () => {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
@@ -76,7 +88,8 @@ async function runCase(c: BenchCase, provider: string): Promise<Record<string, u
   form.append('video', await openAsBlob(video), path.basename(video));
 
   const started = Date.now();
-  const res = await fetch(`${url}/api/process`, { method: 'POST', body: form });
+  const key = accessKey();
+  const res = await fetch(`${url}/api/process`, { method: 'POST', body: form, headers: key ? { 'X-API-Key': key } : {} });
   const body = (await res.json()) as { jobId?: string; error?: { message: string } };
   if (!res.ok || !body.jobId) return { case: c.name, status: 'error', error: body.error?.message ?? `HTTP ${res.status}` };
 
@@ -101,6 +114,8 @@ async function runCase(c: BenchCase, provider: string): Promise<Record<string, u
     duration: s.duration ?? null,
     clips: Array.isArray(s.clips) ? s.clips.length : null,
     engine: s.art?.engine ?? null,
+    thinking_level: s.ai?.thinking_level ?? null,
+    warnings: Array.isArray(s.warnings) ? s.warnings.length : null,
     tokens: s.usage ? { input: s.usage.input_tokens, output: s.usage.output_tokens, reasoning: s.usage.reasoning_tokens, total: s.usage.total_tokens } : null,
   };
 }
@@ -159,7 +174,9 @@ async function main(): Promise<void> {
       estado: r.status,
       clips: r.clips,
       'duración (s)': r.duration,
+      razonamiento: r.thinking_level,
       tokens: r.tokens?.total ?? null,
+      avisos: r.warnings,
       'tiempo (s)': r.wall_ms ? Math.round(r.wall_ms / 1000) : null,
       registro: r.run_id,
     })),

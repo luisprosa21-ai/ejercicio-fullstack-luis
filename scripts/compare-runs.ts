@@ -101,6 +101,7 @@ async function main(): Promise<void> {
   out(row(['Commit', ra.commit, rb.commit]));
   out(row(['IA', `${ra.ai?.provider ?? '—'} ${ra.ai?.model ?? ''}`, `${rb.ai?.provider ?? '—'} ${rb.ai?.model ?? ''}`]));
   out(row(['Motor', ra.engine, rb.engine]));
+  out(row(['Razonamiento', ra.ai_request?.thinking_level ?? '—', rb.ai_request?.thinking_level ?? '—']));
   for (const k of Object.keys({ ...ra.config, ...rb.config })) if (ra.config?.[k] !== rb.config?.[k]) out(row([k, ra.config?.[k], rb.config?.[k]]));
   const sameSource =
     ra.source?.probe?.size_bytes === rb.source?.probe?.size_bytes && ra.source?.probe?.duration === rb.source?.probe?.duration;
@@ -175,6 +176,17 @@ async function main(): Promise<void> {
   out(row(['Píxel / rango', `${oa.probe?.video?.pix_fmt ?? '—'} / ${oa.probe?.video?.color?.range ?? '—'}`, `${ob.probe?.video?.pix_fmt ?? '—'} / ${ob.probe?.video?.color?.range ?? '—'}`]));
   out(row(['Tamaño (MB)', fmt((oa.probe?.size_bytes ?? NaN) / 1048576, 2), fmt((ob.probe?.size_bytes ?? NaN) / 1048576, 2)]));
   out(row(['Audio', oa.probe?.audio ? 'sí' : 'no', ob.probe?.audio ? 'sí' : 'no']));
+
+  // Avisos y auditoría (fase 2)
+  out(`\n## Avisos y auditoría del MP4\n`);
+  out(row(['', 'A', 'B']));
+  out(row(['---', '---', '---']));
+  out(row(['Sonoridad (LUFS)', fmt(ra.audit?.loudness?.integrated_lufs, 1), fmt(rb.audit?.loudness?.integrated_lufs, 1)]));
+  out(row(['Pico (dBTP)', fmt(ra.audit?.loudness?.true_peak_dbtp, 1), fmt(rb.audit?.loudness?.true_peak_dbtp, 1)]));
+  out(row(['Tramos en negro', ra.audit ? ra.audit.black.length : '—', rb.audit ? rb.audit.black.length : '—']));
+  out(row(['Tramos congelados', ra.audit ? ra.audit.freeze.length : '—', rb.audit ? rb.audit.freeze.length : '—']));
+  out(row(['Avisos', (ra.warnings ?? []).length, (rb.warnings ?? []).length]));
+  for (const [name, list] of [['A', ra.warnings], ['B', rb.warnings]] as const) for (const w of list ?? []) out(`- ${name}: ${w}`);
 
   // Visual
   out(`\n## Parecido visual (SSIM de las capturas, 1 = idéntico)\n`);
