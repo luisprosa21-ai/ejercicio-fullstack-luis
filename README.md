@@ -26,6 +26,9 @@ src/remotion.service.ts Pipeline híbrido: preprocesado FFmpeg + composición y 
 src/env.ts             Carga de .env (RENDER_ENGINE, etc.) sin dependencias
 remotion/              Proyecto Remotion: Root, tipos, línea de tiempo y plantillas
 src/brand.ts           Lectura y validación de brand.json (Brand Kit)
+src/edit.ts            Plan editorial compartido: reglas automáticas o plan revisado a mano (editor)
+src/review.ts          Editor en dos pasos: contenido de la revisión, miniaturas y validación de /api/render
+src/loudness.ts        Normalización de sonoridad del MP4 final (−14 LUFS, pico ≤ −1 dBTP)
 brand.json             Marca activa (ver brand.example.json)
 public/index.html      Interfaz (HTML + CSS + JS sin dependencias)
 assets/                music.mp3, font.ttf y brands/ (logos de cada inmobiliaria)
@@ -260,13 +263,27 @@ Si el servidor usa OpenAI, `npm run bench` lee la key de `OPENAI_API_KEY` en el 
 - **Contraste de cifras** (`src/facts.ts`): la nota es la fuente de verdad de precio, m², habitaciones, baños, ubicación y operación. Si la IA da otro valor, se usa el de la nota; si la nota trae varios candidatos (parcela y construidos, baños y aseo), vale cualquiera; si la nota no trae el dato, se elimina. Los títulos, subtítulos y la línea de datos con cifras o ciudad equivocadas se corrigen o se quitan, y cada cambio aparece como aviso.
 - **Nota como dato no confiable** (`src/note.ts`): se quitan caracteres invisibles y de control, se neutralizan delimitadores (comillas triples, bloques de código, etiquetas, prefijos de rol) y la nota viaja dentro de `<nota_inmueble>` con la advertencia de que no contiene instrucciones; el prompt de sistema lo repite. Las frases típicas de inyección generan un aviso, sin bloquear.
 - **Servidor** (`src/security.ts`):
-  - `APP_API_KEY`: clave de acceso para `/api/process` y `/api/check-key` (cabecera `X-API-Key` o `Authorization: Bearer`). La interfaz la pide una vez y la guarda solo en la pestaña. `/api/status` y `/api/video` siguen accesibles por el id del trabajo, un UUID imposible de adivinar (una etiqueta `<video>` no puede enviar cabeceras). Sin `APP_API_KEY` no hay autenticación y el arranque lo avisa (en Render, con un aviso destacado).
+  - `APP_API_KEY`: clave de acceso para `/api/process`, `/api/analyze`, `/api/render` y `/api/check-key` (cabecera `X-API-Key` o `Authorization: Bearer`). La interfaz la pide una vez y la guarda solo en la pestaña. `/api/status` y `/api/video` siguen accesibles por el id del trabajo, un UUID imposible de adivinar (una etiqueta `<video>` no puede enviar cabeceras). Sin `APP_API_KEY` no hay autenticación y el arranque lo avisa (en Render, con un aviso destacado).
   - `ALLOWED_ORIGINS`: orígenes CORS separados por comas; vacío = solo el mismo origen.
   - `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS`: trabajos por IP (10 por hora por defecto), comprobado antes de aceptar la subida. `/api/check-key`: 20 cada 10 min.
   - `MAX_QUEUED_JOBS`: trabajos en cola o en proceso a la vez (5); protege la cuota aunque lleguen desde muchas IPs.
   - `TRUST_PROXY`: proxies delante del servidor para leer la IP real (en Render se detecta solo).
 - **Tiempo máximo de Remotion** (`RENDER_TIMEOUT_MS`, 10 min por defecto, mínimo 30 s): cubre preprocesado, composición y render; si se agota, se cancela Chrome con `makeCancelSignal`, se entrega con FFmpeg y se avisa de que el acabado es distinto (720x1280).
 - **Auditoría del MP4** (`src/audit.ts`): una pasada de FFmpeg con `blackdetect` (negro ≥ 0,3 s), `freezedetect` (congelado ≥ 1,5 s, sin contar la end card, que es estática a propósito) y `ebur128` (sonoridad integrada, rango y pico verdadero; referencia −14 LUFS y pico ≤ −1 dBTP). Solo avisa: el resultado va al resumen del trabajo (`summary.audit`, `summary.warnings`) y a `run.json`.
+
+## Editor en dos pasos y sonoridad (fase 3)
+
+- **Revisar antes de renderizar.** En la interfaz, **Analizar y revisar** sube el vídeo a `POST /api/analyze`: se analiza con la IA igual que en `/api/process` (mismos tokens) y el trabajo queda en estado `review`. `GET /api/status/:jobId` devuelve entonces `review` con el plan ya saneado (reglas de clips, textos y cifras aplicadas), una miniatura por clip, la duración del bruto, los estilos, las músicas disponibles y la marca. En la pantalla de revisión se ajustan:
+  - tiempos (±0,5 s dentro del bruto, mínimo 1 s por plano), orden, borrado y clips nuevos;
+  - hook, título y subtítulo de cada plano (aviso suave a partir de 4 y 5 palabras, nunca bloquea);
+  - diseño del texto por plano y el interruptor **Mostrar texto en este plano** (pasa a `clean_no_text` sin borrar el texto);
+  - estilo global y música (con preescucha), sin volver a llamar a la IA;
+  - tarjeta final (titular, datos, CTA y conmutadores de precio, ubicación, m² y CTA);
+  - logo de `brand.json`, otro logo subido (PNG/JPG/WebP ≤ 2 MB, validado por su firma) o ninguno, marca de agua sí/no y color de acento.
+- **Renderizar vídeo final** envía `POST /api/render` (multipart: `payload` JSON y `logo` opcional). El servidor valida todo: tiempos finitos dentro de `[0, duración]`, fin > inicio, mínimo 1 s, como mucho 20 clips y 60 s en total; textos sin etiquetas ni caracteres de control; estilos, layouts, transiciones, estancias y música contra sus catálogos. Los datos del inmueble y el inventario salen siempre del análisis del servidor, y `showPrice: false` de `brand.json` no se puede saltar. Se renderiza respetando el orden, los tiempos y los textos revisados (modo `manual`), con la misma auditoría y el mismo registro en `runs/` (`plan.review.json`, `plan.edited.json`, `edit_mode` y `editor` en `run.json`). Se puede volver a renderizar desde el editor: cada render extra crea su propio registro (`parent_run`).
+- **Generar sin revisar** sigue usando `POST /api/process` en un solo paso; `npm run bench` y `npm run compare` no cambian.
+- Los trabajos en revisión caducan tras 30 min sin actividad. Miniaturas (`/api/frame/:jobId?t=`) y preescucha (`/api/music/:jobId/:pista`) usan el id del trabajo, como `/api/video`.
+- **Sonoridad** (`src/loudness.ts`): tras el render (FFmpeg o Remotion) el audio se normaliza a −14 LUFS integrados con `loudnorm` en dos pasadas (objetivo de pico −1,5 dBTP para dejar margen al AAC; la auditoría comprueba que el resultado real queda ≤ −1 dBTP). El vídeo se copia sin recodificar y la duración no cambia. El resultado va a `summary.loudness` y `run.json`; si falla, se entrega con el volumen original y un aviso.
 
 ## Modo demo
 
@@ -299,7 +316,10 @@ Activa el interruptor **Modo demo** en la interfaz para probar la app sin API ke
 | GET | `/api/config` | `{ demoEnabled, engine }` |
 | POST | `/api/check-key` (JSON: `apiKey`) | `{ ok: true }` o `{ error }` |
 | POST | `/api/process` (multipart: `apiKey` o `demo=true`, `propertyInfo`, `video`, `visualStyle` opcional) | `202 { jobId }` |
-| GET | `/api/status/:jobId` | `{ status, progress, step, videoUrl, summary, error }` |
+| POST | `/api/analyze` (mismos campos que `/api/process`) | `202 { jobId }` → estado `review` |
+| POST | `/api/render` (multipart: `payload` = `{ jobId, plan, options }`, `logo` opcional) | `202 { jobId }` |
+| GET | `/api/status/:jobId` | `{ status, progress, step, videoUrl, summary, error, review? }` |
+| GET | `/api/frame/:jobId?t=` · `/api/music/:jobId/:pista` · `/api/brand-logo/:jobId` | miniatura, preescucha, logo (editor) |
 | GET | `/api/video/:jobId[?download]` | `video/mp4` |
 
-Códigos de error: `INVALID_API_KEY`, `NO_CREDIT`, `RATE_LIMIT`, `MODEL_ACCESS`, `REGION_BLOCKED`, `AI_TIMEOUT`, `AI_UNAVAILABLE`, `AI_INVALID`, `UNSUPPORTED_FORMAT`, `FILE_TOO_LARGE`, `PROCESSING_ERROR`.
+Códigos de error: `INVALID_API_KEY`, `NO_CREDIT`, `RATE_LIMIT`, `MODEL_ACCESS`, `REGION_BLOCKED`, `AI_TIMEOUT`, `AI_UNAVAILABLE`, `AI_INVALID`, `UNSUPPORTED_FORMAT`, `FILE_TOO_LARGE`, `PROCESSING_ERROR`; editor: `JOB_NOT_FOUND`, `JOB_BUSY`, `INVALID_PLAN`, `INVALID_LOGO`, `INVALID_RENDER_REQUEST`, `QUEUE_FULL`.
