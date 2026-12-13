@@ -185,6 +185,22 @@ function getBundle(): Promise<string> {
   return bundlePromise;
 }
 
+/**
+ * Tiempo máximo de todo el render con Remotion (fase 2), de RENDER_TIMEOUT_MS. Por defecto 10 min: la
+ * línea base midió 60–105 s por reel, así que solo salta si Chrome se cuelga. Mínimo 30 s.
+ */
+export function renderTimeoutMs(): number {
+  const n = Number(process.env.RENDER_TIMEOUT_MS?.trim());
+  return Number.isFinite(n) && n >= 30_000 ? Math.floor(n) : 600_000;
+}
+
+export class RenderTimeoutError extends Error {
+  readonly code = 'RENDER_TIMEOUT';
+  constructor(readonly timeoutMs: number, readonly phase: string) {
+    super(`Remotion superó el tiempo máximo de ${Math.round(timeoutMs / 1000)} s (RENDER_TIMEOUT_MS) en la fase "${phase}"`);
+  }
+}
+
 export async function renderReelWithRemotion(
   videoPath: string,
   plan: RenderPlan,
@@ -193,6 +209,14 @@ export async function renderReelWithRemotion(
   options: { brand: BrandConfig; port: number; info?: VideoInfo; onProgress?: (fraction: number, step: string) => void },
 ): Promise<RemotionRenderResult> {
   const { brand, port, onProgress } = options;
+  // Plazo único para todo el render: se comprueba entre fases y cancela Chrome si se agota durante el render.
+  const timeoutMs = renderTimeoutMs();
+  const deadline = Date.now() + timeoutMs;
+  const remaining = (phase: string) => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new RenderTimeoutError(timeoutMs, phase);
+    return left;
+  };
   const info = options.info ?? (await probeVideo(videoPath));
   const style = getStyle(plan.visual_style);
   const template = templateFor(style.id);
@@ -211,6 +235,7 @@ export async function renderReelWithRemotion(
   const clips: ReelClip[] = [];
   for (const [i, clip] of art.clips.entries()) {
     onProgress?.((i / art.clips.length) * 0.3, `Preparando clip ${i + 1} de ${art.clips.length}`);
+    remaining('preprocesado');
     const file = await preprocessClip(videoPath, info, clip, i, jobDir);
     files.push(file);
     clips.push({
@@ -263,31 +288,56 @@ export async function renderReelWithRemotion(
   onProgress?.(0.32, 'Preparando composición (Remotion)');
   const [serveUrl, renderer] = await Promise.all([getBundle(), import('@remotion/renderer')]);
   const browserExecutable = process.env.REMOTION_BROWSER_EXECUTABLE || null;
-  const composition = await renderer.selectComposition({ serveUrl, id: COMPOSITION_ID, inputProps: props, browserExecutable, logLevel: 'error' });
+  const composition = await withDeadline(
+    renderer.selectComposition({ serveUrl, id: COMPOSITION_ID, inputProps: props, browserExecutable, logLevel: 'error' }),
+    remaining('composición'),
+    () => new RenderTimeoutError(timeoutMs, 'composición'),
+  );
   const outputPath = path.join(jobDir, 'reel.mp4');
   lap('bundle_and_composition');
-  await renderer.renderMedia({
-    composition,
-    serveUrl,
-    codec: 'h264',
-    pixelFormat: 'yuv420p',
-    crf: 20,
-    outputLocation: outputPath,
-    inputProps: props,
-    browserExecutable,
-    // Memoria acotada (pico medido 2.2 GB -> 1.4 GB sin perder velocidad): una pestaña de Chrome,
-    // sin codificación en paralelo y caché de fotogramas pequeña.
-    concurrency: effectiveConcurrency(),
-    disallowParallelEncoding: true,
-    offthreadVideoCacheSizeInBytes: 64 * 1024 * 1024,
-    offthreadVideoThreads: 1,
-    x264Preset: 'veryfast',
-    // Sin esto la salida es yuvj420p (rango completo); bt709 da yuv420p en rango TV, el estándar de redes.
-    colorSpace: 'bt709',
-    licenseKey: process.env.REMOTION_LICENSE_KEY || null,
-    logLevel: 'error',
-    onProgress: ({ progress }) => onProgress?.(0.35 + progress * 0.63, `Renderizando con Remotion ${Math.round(progress * 100)}%`),
-  });
+  // Cancelación limpia: renderMedia cierra Chrome y sus procesos al recibir la señal.
+  const { cancelSignal, cancel } = renderer.makeCancelSignal();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    cancel();
+  }, remaining('render'));
+  try {
+    await renderMedia();
+  } catch (err) {
+    if (timedOut) {
+      await fs.rm(outputPath, { force: true });
+      throw new RenderTimeoutError(timeoutMs, 'render');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+  async function renderMedia() {
+    await renderer.renderMedia({
+      cancelSignal,
+      composition,
+      serveUrl,
+      codec: 'h264',
+      pixelFormat: 'yuv420p',
+      crf: 20,
+      outputLocation: outputPath,
+      inputProps: props,
+      browserExecutable,
+      // Memoria acotada (pico medido 2.2 GB -> 1.4 GB sin perder velocidad): una pestaña de Chrome,
+      // sin codificación en paralelo y caché de fotogramas pequeña.
+      concurrency: effectiveConcurrency(),
+      disallowParallelEncoding: true,
+      offthreadVideoCacheSizeInBytes: 64 * 1024 * 1024,
+      offthreadVideoThreads: 1,
+      x264Preset: 'veryfast',
+      // Sin esto la salida es yuvj420p (rango completo); bt709 da yuv420p en rango TV, el estándar de redes.
+      colorSpace: 'bt709',
+      licenseKey: process.env.REMOTION_LICENSE_KEY || null,
+      logLevel: 'error',
+      onProgress: ({ progress }) => onProgress?.(0.35 + progress * 0.63, `Renderizando con Remotion ${Math.round(progress * 100)}%`),
+    });
+  }
 
   lap('render');
   return {
@@ -303,4 +353,15 @@ export async function renderReelWithRemotion(
     props,
     art: { visual_style: style.id, hook_variant: art.hook_variant, music_mood: art.music_mood, engine: 'remotion', template },
   };
+}
+
+/** Corta una promesa que no termina (p. ej. Chrome colgado al abrir la composición). */
+function withDeadline<T>(promise: Promise<T>, ms: number, onTimeout: () => Error): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(onTimeout()), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }

@@ -2,6 +2,20 @@
 import { envFileStatus, onEnvReload } from './env';
 import { MUSIC_CATALOG, isTrackAvailable, tracksForStyle, uncataloguedTracks } from './config/musicCatalog';
 import { RunRecorder, probeMedia, runLogEnabled, runsDir } from './runlog';
+import {
+  authEnabled,
+  checkKeyLimits,
+  corsOptions,
+  describeSecurity,
+  maxQueuedJobs,
+  processLimits,
+  rateLimit,
+  requireApiKey,
+  trustProxySetting,
+} from './security';
+import { sanitizeNote, suspiciousPhrases } from './note';
+import { auditReel, type AuditResult } from './audit';
+import { RenderTimeoutError } from './remotion.service';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -11,7 +25,7 @@ import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { probeVideo, extractFrames, renderReel, checkFfmpeg, ASSETS_DIR } from './video.service';
-import { effectiveConcurrency, renderReelWithRemotion, resolveEngine, type RenderEngine } from './remotion.service';
+import { effectiveConcurrency, renderReelWithRemotion, renderTimeoutMs, resolveEngine, type RenderEngine } from './remotion.service';
 import { isVisualStyle, type VisualStyleId } from './styles';
 import type { CoverageReport } from './clips';
 import {
@@ -26,8 +40,9 @@ import {
   type AnalysisTrace,
   hasValidPrice,
 } from './openai.service';
-import { buildDemoPlan, parsePropertyInfo } from './demo.service';
-import { analyzePropertyWithGemini, resolveAiProvider } from './gemini.service';
+import { buildDemoPlan } from './demo.service';
+import { parsePropertyInfo } from './facts';
+import { analyzePropertyWithGemini, resolveAiProvider, resolveThinkingLevel } from './gemini.service';
 import { loadBrandConfig, type BrandConfig } from './brand';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -64,7 +79,11 @@ interface JobSummary {
   usage: TokenUsage;
   /** Carpeta del registro de la ejecución en runs/ (fase 0), o null si RUN_LOG=off. */
   run_id: string | null;
-  ai: { provider: 'gemini' | 'openai' | 'demo'; model: string | null };
+  /** Avisos de fiabilidad: cifras corregidas con la nota, nota sospechosa, render y auditoría del MP4. */
+  warnings: string[];
+  /** Auditoría del MP4 final (negro, congelados, sonoridad). */
+  audit: AuditResult;
+  ai: { provider: 'gemini' | 'openai' | 'demo'; model: string | null; thinking_level?: string | null };
   brand: { agencyName: string; primaryColor: string; showPrice: boolean; ctaText: string | null; logo: boolean; source: string };
 }
 
@@ -141,6 +160,13 @@ async function runPipeline(
   // Fase 0: registro de la ejecución en runs/ (solo observa; nunca cambia el resultado).
   const rec = new RunRecorder(jobId);
   job.runId = rec.dir ? rec.id : null;
+  // Avisos de fiabilidad que verá el usuario (nota sospechosa, cifras corregidas, render, auditoría).
+  const warnings: string[] = [];
+  const suspicious = suspiciousPhrases(propertyInfo);
+  if (suspicious.length) {
+    warnings.push(`La nota contiene frases que parecen instrucciones para la IA (${suspicious.join(' · ')}); se han tratado como texto.`);
+    console.warn(`[job ${jobId}] nota con posibles instrucciones: ${suspicious.join(' · ')}`);
+  }
   rec.mark('probe');
   rec.set('input', {
     analysis: analysis.kind,
@@ -173,7 +199,7 @@ async function runPipeline(
         // Tramo 12–48 %: subida y procesado hasta 30 % (fase "vídeo"), análisis de 30 a 48 % (fase "IA").
         onStep: (step, fraction) => updateJob(jobId, { progress: Math.round(12 + fraction * 36), step }),
       }));
-      ai = { provider: 'gemini', model };
+      ai = { provider: 'gemini', model, thinking_level: String(trace?.request?.thinking_level ?? 'default') };
     } else if (analysis.kind === 'openai') {
       updateJob(jobId, { progress: 12, step: 'Extrayendo fotogramas' });
       const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
@@ -194,6 +220,9 @@ async function runPipeline(
     }
 
     rec.addTimings('ai', trace?.timings_ms);
+    if (trace?.request?.thinking_level_rejected) {
+      warnings.push(`Gemini no admite GEMINI_THINKING_LEVEL=${String(trace.request.thinking_level_rejected)}: se ha usado su nivel por defecto.`);
+    }
     if (trace?.request) rec.set('ai_request', trace.request);
     if (trace) await rec.writeText('plan.raw.json', trace.raw_text);
     await rec.writeJson('plan.json', plan);
@@ -229,8 +258,12 @@ async function runPipeline(
           onProgress: (fraction, step) => updateJob(jobId, { progress: 50 + Math.round(fraction * 45), step }),
         });
       } catch (err) {
-        // Remotion depende de Chrome y de memoria: si falla, el usuario recibe igualmente su reel con FFmpeg.
-        engineWarning = `Remotion falló (${(err as Error).message.slice(0, 160)}); se usó FFmpeg.`;
+        // Remotion depende de Chrome y de memoria: si falla, el usuario recibe igualmente su reel con FFmpeg,
+        // pero con otro acabado (720x1280, plantillas FFmpeg): se avisa siempre.
+        engineWarning =
+          err instanceof RenderTimeoutError
+            ? `${err.message}; se ha entregado con FFmpeg (720x1280, otro acabado).`
+            : `Remotion falló (${(err as Error).message.slice(0, 160)}); se ha entregado con FFmpeg (720x1280, otro acabado).`;
         console.warn(`[job ${jobId}] ${engineWarning}`);
         engine = 'ffmpeg';
         result = await renderWithFfmpeg();
@@ -243,6 +276,15 @@ async function runPipeline(
     if ('timings_ms' in result) rec.addTimings('render', result.timings_ms);
     const { outputPath: _out, ...renderData } = result;
     await rec.writeJson('render.json', { engine, engine_warning: engineWarning, ...renderData });
+
+    // Auditoría del MP4 final (negro, congelados, sonoridad): solo avisa, nunca bloquea la entrega.
+    updateJob(jobId, { progress: 97, step: 'Revisando el vídeo final' });
+    const audit: AuditResult = await auditReel(result.outputPath, { duration: result.duration, endCardSec: 3, hasAudio: result.hasMusic });
+    rec.addTimings('audit', { total: audit.duration_ms });
+    rec.set('audit', audit);
+    if (plan.warnings?.length) warnings.push(...plan.warnings);
+    if (engineWarning) warnings.push(engineWarning);
+    warnings.push(...audit.warnings);
 
     updateJob(jobId, {
       status: 'done',
@@ -271,6 +313,8 @@ async function runPipeline(
         duration: result.duration,
         has_music: result.hasMusic,
         usage,
+        warnings,
+        audit,
         run_id: rec.dir ? rec.id : null,
         brand: {
           agencyName: brand.agencyName,
@@ -289,6 +333,7 @@ async function runPipeline(
       ai,
       engine,
       engine_warning: engineWarning,
+      warnings,
       usage,
       plan_stats: { clips_planned: plan.clips.length, clips_rendered: result.clips.length, duration: result.duration },
     });
@@ -301,12 +346,14 @@ async function runPipeline(
     // Solo registramos el código y el detalle técnico de FFmpeg, nunca el objeto de error de OpenAI (BYOK).
     console.error(`[job ${jobId}] error ${error.code}`, err instanceof AppError ? '' : (err as Error).message);
     updateJob(jobId, { status: 'error', step: 'Error', error });
-    await rec.finish('error', { error });
+    await rec.finish('error', { error, warnings });
   }
 }
 
 const app = express();
-app.use(cors());
+// Seguridad (fase 2): IP real tras el proxy de Render, CORS restringido (por defecto solo el mismo origen).
+app.set('trust proxy', trustProxySetting());
+app.use(cors(corsOptions().options));
 app.use(express.static(path.resolve(__dirname, '..', 'public')));
 
 app.get('/healthz', (_req, res) => {
@@ -353,10 +400,10 @@ app.use('/render-assets', renderAssets);
 app.get('/api/config', (_req, res) => {
   const ai = resolveAiProvider();
   res.set('Cache-Control', 'no-store');
-  res.json({ demoEnabled: DEMO_ENABLED, engine: resolveEngine().engine, aiProvider: ai.provider, aiModel: ai.model });
+  res.json({ demoEnabled: DEMO_ENABLED, engine: resolveEngine().engine, aiProvider: ai.provider, aiModel: ai.model, authRequired: authEnabled() });
 });
 
-app.post('/api/check-key', express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
+app.post('/api/check-key', rateLimit('check-key', checkKeyLimits), requireApiKey, express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
   const apiKey = sanitizeApiKey(req.body?.apiKey);
   if (!apiKey) {
     res.status(400).json({
@@ -375,6 +422,17 @@ app.post('/api/check-key', express.json({ limit: '2kb' }), async (req: Request, 
 
 app.post(
   '/api/process',
+  // Antes de aceptar la subida (hasta 250 MB): límite por IP, clave de acceso y tope de la cola.
+  rateLimit('process', processLimits),
+  requireApiKey,
+  (_req, res, next) => {
+    const active = [...jobs.values()].filter((j) => j.status === 'queued' || j.status === 'processing').length;
+    if (active >= maxQueuedJobs()) {
+      res.status(503).json({ error: { code: 'QUEUE_FULL', message: `Hay ${active} vídeos en proceso o en cola. Inténtalo en unos minutos.` } });
+      return;
+    }
+    next();
+  },
   (req, _res, next) => {
     req.jobId = randomUUID();
     next();
@@ -394,7 +452,8 @@ app.post(
     // Con Gemini la clave es la del servidor: la key de OpenAI del formulario no se pide ni se usa.
     const useGemini = !demo && provider === 'gemini';
     const apiKey = demo || useGemini ? null : sanitizeApiKey(req.body?.apiKey);
-    const propertyInfo = String(req.body?.propertyInfo ?? '').trim();
+    // La nota es un dato no confiable: se limpian caracteres invisibles y delimitadores antes de usarla.
+    const propertyInfo = sanitizeNote(String(req.body?.propertyInfo ?? ''));
     const styleField = String(req.body?.visualStyle ?? 'auto');
     const forcedStyle: VisualStyleId | null = isVisualStyle(styleField) ? styleField : null;
 
@@ -497,6 +556,14 @@ function logConfig(when: string): void {
   const stray = uncataloguedTracks();
   if (stray.length) console.warn(`[config] Pistas en assets/music/ sin registrar en src/config/musicCatalog.ts: ${stray.join(', ')}`);
   console.log(`[config] Registro de ejecuciones: ${runLogEnabled() ? runsDir() : 'desactivado (RUN_LOG=off)'}`);
+  const thinking = resolveThinkingLevel();
+  console.log(`[config] Razonamiento de Gemini: ${thinking.name ?? 'por defecto del modelo (GEMINI_THINKING_LEVEL vacío)'}`);
+  if (thinking.warning) console.warn(`[config] ${thinking.warning}`);
+  console.log(`[config] Seguridad: ${describeSecurity()}`);
+  if (!authEnabled() && (process.env.RENDER || process.env.NODE_ENV === 'production')) {
+    console.warn('[config] ⚠ Servidor público sin APP_API_KEY: cualquiera puede gastar tu cuota de Gemini. Define APP_API_KEY.');
+  }
+  console.log(`[config] Tiempo máximo del render con Remotion: ${Math.round(renderTimeoutMs() / 1000)} s (RENDER_TIMEOUT_MS)`);
 }
 
 onEnvReload(() => logConfig('.env modificado, aplicado a los siguientes trabajos'));

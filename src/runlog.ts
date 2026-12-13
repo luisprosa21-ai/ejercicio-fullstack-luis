@@ -24,11 +24,13 @@ export function runsDir(): string {
   return path.resolve(PROJECT_ROOT, process.env.RUNS_DIR?.trim() || 'runs');
 }
 
-/** Variables de configuración que influyen en el resultado (ninguna es secreta). */
+/** Variables de configuración que influyen en el resultado (ninguna es secreta; APP_API_KEY nunca se registra). */
 const CONFIG_KEYS = [
   'AI_PROVIDER',
   'GEMINI_MODEL',
   'GEMINI_VIDEO_FPS',
+  'GEMINI_THINKING_LEVEL',
+  'RENDER_TIMEOUT_MS',
   'RENDER_ENGINE',
   'REMOTION_CONCURRENCY',
   'DEMO_MODE',
