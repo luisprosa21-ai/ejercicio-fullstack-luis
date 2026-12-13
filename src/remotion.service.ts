@@ -6,12 +6,11 @@ import type { BrandConfig } from './brand';
 import { type CoverageReport } from './clips';
 import { resolveMusicFile } from './config/musicCatalog';
 import { editPlan } from './edit';
-import { clipTexts, endCardBackgroundClip, templateFor, transitionFor } from './reel-props';
+import { clipFrames, clipTexts, endCardBackgroundClip, templateFor, transitionFor } from './reel-props';
 import { getStyle, type SanitizedClip } from './styles';
 import {
   ASSETS_DIR,
   baseVideoFilter,
-  countFrames,
   encodeArgs,
   ffmpeg,
   probeVideo,
@@ -27,6 +26,11 @@ const ENTRY_POINT = path.join(PROJECT_ROOT, 'remotion', 'index.ts');
 export const LAST_PROPS_FILE = path.join(PROJECT_ROOT, 'remotion', 'last-props.json');
 const COMPOSITION_ID = 'RealEstateReel';
 const PREPROCESS_GRADE = 'eq=contrast=1.05:brightness=0.02:saturation=1.08,unsharp=5:5:0.4:5:5:0.0';
+/**
+ * Relleno con el último fotograma (hasta 2 s) para planos que llegan al final del bruto: la duración de
+ * ffprobe incluye el audio, que a menudo dura algo más que el vídeo, y el plano se quedaba corto.
+ */
+export const END_PAD = 'tpad=stop_mode=clone:stop_duration=2';
 
 export type RenderEngine = 'remotion' | 'ffmpeg';
 
@@ -133,10 +137,12 @@ async function preprocessClip(videoPath: string, info: VideoInfo, clip: Sanitize
     '-ss', clip.start_sec.toFixed(3),
     '-t', (duration + 0.2).toFixed(3),
     '-i', videoPath,
-    '-filter_complex', `${baseVideoFilter(info, WIDTH, HEIGHT)};[base]${PREPROCESS_GRADE}[v]`,
+    // tpad: si el plano llega al final del bruto, se repite el último fotograma para que el clip tenga
+    // exactamente clipFrames(clip) fotogramas, los mismos que cuentan el visor y la línea de tiempo.
+    '-filter_complex', `${baseVideoFilter(info, WIDTH, HEIGHT)};[base]${PREPROCESS_GRADE},${END_PAD}[v]`,
     '-map', '[v]',
     '-an',
-    '-frames:v', String(Math.max(1, Math.round(duration * FPS))),
+    '-frames:v', String(clipFrames(clip)),
     ...encodeArgs(18),
     out,
   ]);
@@ -253,7 +259,8 @@ export async function renderReelWithRemotion(
     files.push(file);
     clips.push({
       src: urls.jobFile(jobId, path.basename(file)),
-      durationInFrames: await countFrames(file),
+      // Calculado de cero desde el plan (no del archivo): misma cifra que el visor del editor.
+      durationInFrames: clipFrames(clip),
       importance: clip.importance,
       transitionIn: transitionFor(template, clip.transition_in),
       layout: clip.text_layout,

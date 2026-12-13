@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Player, type PlayerRef } from '@remotion/player';
 import { RealEstateReel } from '../remotion/Root';
-import { END_CARD_FRAMES, FPS, HEIGHT, WIDTH, clipStartFrames, computeDurationInFrames, endCardStart } from '../remotion/timeline';
+import { END_CARD_FRAMES, FPS, HEIGHT, WIDTH, buildTimeline, clipStartFrames, computeDurationInFrames, endCardStart } from '../remotion/timeline';
 import type { ReelProps } from '../remotion/types';
 import { buildPreviewProps, type PreviewInput } from '../src/reel-props';
 
@@ -37,9 +37,19 @@ const PreviewApp: React.FC<{ initial: ReelProps; onReady: (h: Handle) => void }>
   useEffect(() => {
     onReady({ setProps, seek: (frame) => setSeek({ frame }), setRange, player: () => ref.current });
   }, [onReady]);
-  const duration = computeDurationInFrames(props);
+  // Duración recalculada de cero en cada cambio de props (tiempos, planos añadidos o borrados, estilo).
+  const duration = buildTimeline(props).totalDurationInFrames;
   // El tramo se ajusta a la duración actual (al recortar un plano el reel puede acortarse).
   const loopRange = range ? clampRange(range, duration) : null;
+  // Si el tramo o la duración cambian y el cabezal queda fuera, se recoloca dentro (también en reel completo).
+  useEffect(() => {
+    const player = ref.current;
+    if (!player) return;
+    const frame = player.getCurrentFrame();
+    const lo = loopRange ? loopRange.inFrame : 0;
+    const hi = loopRange ? loopRange.outFrame : duration - 1;
+    if (frame < lo || frame > hi) player.seekTo(frame < lo ? lo : loopRange ? lo : hi);
+  }, [loopRange?.inFrame, loopRange?.outFrame, duration]);
   // setProps y setSeek del mismo tick se confirman juntos: el salto ya ve la duración nueva.
   useEffect(() => {
     if (!seek) return;
@@ -126,6 +136,10 @@ export function setPlaybackRange(range: PlaybackRange): void {
   else pending.range = range;
 }
 
+export function getCurrentFrame(): number {
+  return handle?.player()?.getCurrentFrame() ?? 0;
+}
+
 export function isPlaying(): boolean {
   return handle?.player()?.isPlaying() ?? false;
 }
@@ -151,5 +165,5 @@ export function unmountPreview(): void {
   pending = {};
 }
 
-export { buildPreviewProps, clipStartFrames, computeDurationInFrames, endCardStart, END_CARD_FRAMES, FPS };
+export { buildPreviewProps, buildTimeline, clipStartFrames, computeDurationInFrames, endCardStart, END_CARD_FRAMES, FPS };
 export type { PreviewInput, ReelProps };

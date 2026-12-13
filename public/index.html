@@ -967,24 +967,26 @@
         .catch(() => { proxyTimer = setTimeout(() => pollProxy(attempt + 1), 3000); });
     }
 
+    /** Línea de tiempo del reel (inicios, tarjeta final y duración total), recalculada de cero con las props actuales. */
+    function timeline() { return ReelPreview.buildTimeline(ed.props); }
+
     function clipAtFrame(frame) {
       if (!ed?.props) return -1;
-      if (frame >= ReelPreview.endCardStart(ed.props)) return -1;
-      const starts = ReelPreview.clipStartFrames(ed.props);
+      const tl = timeline();
+      if (frame >= tl.endCard.from) return -1;
       let idx = 0;
-      starts.forEach((s, i) => { if (frame >= s) idx = i; });
+      tl.clips.forEach((c, i) => { if (frame >= c.from) idx = i; });
       return idx;
     }
 
     /** Fotograma al que saltar: entrada o salida del clip, texto ya visible, o tarjeta final. */
     function frameFor(target) {
-      const p = ed.props;
-      if (!p) return 0;
-      const endStart = ReelPreview.endCardStart(p);
-      if (target.kind === 'end') return target.at === 'in' ? endStart : endStart + 45;
-      const i = Math.max(0, Math.min(target.index, p.clips.length - 1));
-      const start = ReelPreview.clipStartFrames(p)[i];
-      const dur = p.clips[i].durationInFrames;
+      if (!ed.props) return 0;
+      const tl = timeline();
+      if (target.kind === 'end') return target.at === 'in' ? tl.endCard.from : tl.endCard.from + 45;
+      const i = Math.max(0, Math.min(target.index, tl.clips.length - 1));
+      const start = tl.clips[i].from;
+      const dur = tl.clips[i].durationInFrames;
       if (target.at === 'in') return start;
       if (target.at === 'out') return start + dur - 1;
       // Los rótulos entran animados: se muestra el plano cuando el texto ya se lee.
@@ -993,13 +995,12 @@
 
     /** "Solo este plano": tramo exacto del plano (o de la tarjeta final) en bucle; "Reel completo": sin tramo. */
     function rangeFor(focus) {
-      const p = ed.props;
-      if (!p || ed.mode !== 'clip') return null;
-      const total = ReelPreview.computeDurationInFrames(p);
-      if (focus.kind === 'end') return { inFrame: ReelPreview.endCardStart(p), outFrame: total - 1 };
-      const i = Math.max(0, Math.min(focus.index, p.clips.length - 1));
-      const start = ReelPreview.clipStartFrames(p)[i];
-      return { inFrame: start, outFrame: Math.min(total - 1, start + p.clips[i].durationInFrames - 1) };
+      if (!ed.props || ed.mode !== 'clip') return null;
+      const tl = timeline();
+      const last = tl.totalDurationInFrames - 1;
+      if (focus.kind === 'end') return { inFrame: tl.endCard.from, outFrame: last };
+      const c = tl.clips[Math.max(0, Math.min(focus.index, tl.clips.length - 1))];
+      return { inFrame: c.from, outFrame: Math.min(last, c.from + c.durationInFrames - 1) };
     }
 
     let refreshQueued = false;
@@ -1023,6 +1024,7 @@
         ed.props = ReelPreview.buildPreviewProps(previewInput());
         ReelPreview.updatePreview(ed.props);
         ReelPreview.setPlaybackRange(rangeFor(ed.focus));
+        updateTotal();
         const target = pendingSeek;
         pendingSeek = null;
         if (target && !(target.soft && ReelPreview.isPlaying())) {
@@ -1117,10 +1119,17 @@
 
     // ---------- Planos (acordeón) ----------
     function totalSec() { return ed.clips.reduce((sum, c) => sum + (c.end_sec - c.start_sec), 0); }
+    /**
+     * Duración real del reel: la de la línea de tiempo de Remotion (clips − solapes de las transiciones +
+     * 3 s de cierre), la misma que el <Player> y el MP4. El límite de 60 s se aplica a la suma de los planos.
+     */
     function updateTotal() {
       const total = totalSec();
       const max = ed.review.limits.maxTotalSec;
-      $('edTotal').textContent = `Duración: ${fmtSec(total)} + 3 s de cierre · ${ed.clips.length} planos` + (total > max ? ` — supera el máximo de ${max} s` : '');
+      const real = previewAvailable() && ed.props ? timeline().totalDurationInFrames / ReelPreview.FPS : null;
+      $('edTotal').textContent =
+        (real !== null ? `Reel: ${fmtSec(real)} (cierre de 3 s incluido)` : `Planos: ${fmtSec(total)} + 3 s de cierre`) +
+        ` · ${ed.clips.length} planos` + (total > max ? ` — los planos suman ${fmtSec(total)}, máximo ${max} s` : '');
       $('edTotal').classList.toggle('over', total > max);
     }
 

@@ -41,29 +41,45 @@ export function transitionFrames(props: ReelProps, incomingIndex: number): numbe
   return Math.max(0, Math.min(base, Math.floor(shortest / 3)));
 }
 
+export interface ReelTimeline {
+  /** Cada clip: fotograma en el que empieza (`from`, ya restado el solape de su transición) y duración. */
+  clips: Array<{ from: number; durationInFrames: number; transitionIn: number }>;
+  endCard: { from: number; durationInFrames: number; transitionIn: number };
+  totalDurationInFrames: number;
+}
+
 /**
- * Misma cuenta que TransitionSeries: suma de secuencias menos los solapes de las transiciones.
- * Se usa en calculateMetadata y en el backend, así que nunca divergen.
+ * Línea de tiempo completa, calculada siempre de cero con la misma cuenta que TransitionSeries: cada
+ * secuencia empieza donde acaba la anterior menos el solape de la transición que la une. Es la única
+ * fuente de duraciones del reel: calculateMetadata, el render en servidor y el visor del editor.
  */
+export function buildTimeline(props: ReelProps): ReelTimeline {
+  let at = 0;
+  const clips = props.clips.map((clip, i) => {
+    const t = transitionFrames(props, i);
+    at -= t;
+    const from = Math.max(0, at);
+    at = from + clip.durationInFrames;
+    return { from, durationInFrames: clip.durationInFrames, transitionIn: t };
+  });
+  const tEnd = transitionFrames(props, props.clips.length);
+  const endFrom = Math.max(0, at - tEnd);
+  return {
+    clips,
+    endCard: { from: endFrom, durationInFrames: END_CARD_FRAMES, transitionIn: tEnd },
+    totalDurationInFrames: Math.max(1, endFrom + END_CARD_FRAMES),
+  };
+}
+
 export function computeDurationInFrames(props: ReelProps): number {
-  const clipFrames = props.clips.reduce((sum, c) => sum + c.durationInFrames, 0);
-  let overlaps = 0;
-  for (let i = 1; i <= props.clips.length; i++) overlaps += transitionFrames(props, i);
-  return Math.max(1, clipFrames + END_CARD_FRAMES - overlaps);
+  return buildTimeline(props).totalDurationInFrames;
 }
 
 export function endCardStart(props: ReelProps): number {
-  return computeDurationInFrames(props) - END_CARD_FRAMES;
+  return buildTimeline(props).endCard.from;
 }
 
-/** Fotograma en el que empieza cada clip (con los solapes de las transiciones). Lo usa el visor del editor. */
+/** Fotograma en el que empieza cada clip (con los solapes de las transiciones). */
 export function clipStartFrames(props: ReelProps): number[] {
-  const starts: number[] = [];
-  let at = 0;
-  props.clips.forEach((clip, i) => {
-    at -= transitionFrames(props, i);
-    starts.push(Math.max(0, at));
-    at += clip.durationInFrames;
-  });
-  return starts;
+  return buildTimeline(props).clips.map((c) => c.from);
 }

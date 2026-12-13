@@ -258,6 +258,7 @@ function clipText(clip: SanitizedClip, index: number, ctx: RenderContext, durati
 async function renderClip(videoPath: string, info: VideoInfo, clip: SanitizedClip, index: number, ctx: RenderContext): Promise<string> {
   const out = path.join(ctx.jobDir, `clip_${index}.mp4`);
   const durationSec = clip.end_sec - clip.start_sec;
+  // Mismo número de fotogramas que la línea de tiempo del visor (src/reel-props.ts → clipFrames).
   const frames = Math.max(1, Math.round(durationSec * FPS));
   const text = clipText(clip, index, ctx, durationSec);
 
@@ -275,7 +276,8 @@ async function renderClip(videoPath: string, info: VideoInfo, clip: SanitizedCli
 
   const build = (cinematic: boolean) => {
     const look = cinematic ? `${zoomFilter(durationSec, text?.flash ?? false)},${gradeFilter(ctx.style)}` : ctx.style.grade;
-    const parts = [baseVideoFilter(info), `[base]${[look, ...overlay].join(',')}[txt]`];
+    // tpad: si el plano llega al final del bruto, se repite el último fotograma hasta completar `frames`.
+    const parts = [baseVideoFilter(info), `[base]${['tpad=stop_mode=clone:stop_duration=2', look, ...overlay].join(',')}[txt]`];
     const clipLogo = ctx.logo && ctx.watermark ? ctx.logo : null;
     if (clipLogo) {
       parts.push(

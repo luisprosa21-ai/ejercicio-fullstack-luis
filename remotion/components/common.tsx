@@ -178,6 +178,10 @@ export const Music: React.FC<{ src: string | null }> = ({ src }) => {
   if (!src) return null;
   const fadeIn = Math.round(0.5 * fps);
   const fadeOut = Math.round(1.2 * fps);
+  // durationInFrames sale de useVideoConfig(): en el render es el de calculateMetadata y en el visor el del
+  // <Player>, recalculado en cada cambio. El volumen llega a 0 justo en el último fotograma del reel; la
+  // pista está fuera de cualquier <Sequence>, así que termina exactamente con la composición.
+  const last = Math.max(1, durationInFrames - 1);
   return (
     <Audio
       src={src}
@@ -185,7 +189,7 @@ export const Music: React.FC<{ src: string | null }> = ({ src }) => {
       // "extend": la curva usa el fotograma global aunque la pista se repita; si no, el fade-out no llega al final.
       loopVolumeCurveBehavior="extend"
       volume={(f) =>
-        interpolate(f, [0, fadeIn, durationInFrames - fadeOut, durationInFrames], [0, 1, 1, 0], {
+        interpolate(f, [0, Math.min(fadeIn, last - 1), Math.max(Math.min(fadeIn, last - 1) + 1, last - fadeOut), last], [0, 1, 1, 0], {
           extrapolateLeft: 'clamp',
           extrapolateRight: 'clamp',
         })
