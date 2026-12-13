@@ -13,6 +13,7 @@ import {
   parseJson,
   type ReelPlan,
   type TokenUsage,
+  type AnalysisTrace,
 } from './openai.service';
 
 /**
@@ -145,7 +146,7 @@ export async function analyzePropertyWithGemini(
   propertyInfo: string,
   videoDuration: number,
   { brand, forcedStyle = null, onStep }: GeminiOptions = {},
-): Promise<{ plan: ReelPlan; usage: TokenUsage; model: string }> {
+): Promise<{ plan: ReelPlan; usage: TokenUsage; model: string; trace: AnalysisTrace }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new AppError('GEMINI_NOT_CONFIGURED', 'Falta GEMINI_API_KEY en el servidor.');
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
@@ -157,16 +158,25 @@ export async function analyzePropertyWithGemini(
   let uploaded: GeminiFile | null = null;
   let phase: 'file' | 'generate' = 'file';
   let stopTicker = () => {};
+  // Fase 0: tiempos por fase, solo para el registro de la ejecución.
+  const timings: Record<string, number> = {};
+  let t0 = Date.now();
+  const lap = (name: string) => {
+    timings[name] = Date.now() - t0;
+    t0 = Date.now();
+  };
   try {
     const mb = (statSync(videoPath).size / 1024 / 1024).toFixed(1);
     stopTicker = startTicker(() => `Subiendo vídeo a Gemini (${mb} MB)`, 0, 0.25, onStep, 30);
     uploaded = await ai.files.upload({ file: videoPath, config: { mimeType, displayName: path.basename(path.dirname(videoPath)) } });
     stopTicker();
+    lap('upload');
 
     let state = 'PROCESSING';
     stopTicker = startTicker(() => `Gemini está procesando el vídeo (${state})`, 0.25, 0.5, onStep, 30);
     const active = await waitUntilActive(ai, uploaded, (s) => (state = s));
     stopTicker();
+    lap('processing');
 
     phase = 'generate';
     stopTicker = startTicker(() => `Analizando el vídeo con Gemini (${model})`, 0.5, 1, onStep, 45);
@@ -190,6 +200,7 @@ export async function analyzePropertyWithGemini(
     });
 
     stopTicker();
+    lap('generate');
     const blocked = response.promptFeedback?.blockReason;
     if (blocked) throw new AppError('AI_REFUSAL', `Gemini bloqueó la petición (${blocked}).`);
     const text = response.text;
@@ -208,8 +219,31 @@ export async function analyzePropertyWithGemini(
       reasoning_tokens: u?.thoughtsTokenCount ?? 0,
       total_tokens: u?.totalTokenCount ?? 0,
       strategy: `gemini:${model}`,
+      details: {
+        cached_tokens: u?.cachedContentTokenCount ?? null,
+        input_by_modality: byModality(u?.promptTokensDetails),
+        cached_by_modality: byModality(u?.cacheTokensDetails),
+      },
     };
-    return { plan, usage, model };
+    return {
+      plan,
+      usage,
+      model,
+      trace: {
+        raw_text: text,
+        timings_ms: timings,
+        // Valores enviados (o no) a Gemini: la fase 0 los registra para comparar cambios futuros.
+        request: {
+          model,
+          video_fps: videoFps(videoDuration),
+          media_resolution: 'default (no se envía)',
+          thinking_level: 'default (no se envía)',
+          audio: 'incluido (vídeo original)',
+          upload_bytes: statSync(videoPath).size,
+          system_prompt_chars: buildGeminiPrompt(brand, forcedStyle).length,
+        },
+      },
+    };
   } catch (err) {
     throw toGeminiError(err, model, phase);
   } finally {
@@ -219,6 +253,11 @@ export async function analyzePropertyWithGemini(
       await ai.files.delete({ name: uploaded.name }).catch((e: Error) => console.warn(`[gemini] no se pudo borrar ${uploaded?.name}: ${e.message}`));
     }
   }
+}
+
+function byModality(list: Array<{ modality?: string; tokenCount?: number }> | undefined): Record<string, number> | undefined {
+  if (!list?.length) return undefined;
+  return Object.fromEntries(list.map((d) => [String(d.modality ?? 'UNKNOWN'), d.tokenCount ?? 0]));
 }
 
 function toGeminiError(err: unknown, model: string, phase: 'file' | 'generate'): AppError {

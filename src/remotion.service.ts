@@ -147,6 +147,8 @@ export interface RemotionRenderResult {
   logoUsed: boolean;
   props: ReelProps;
   art: { visual_style: string; hook_variant: string; music_mood: string; engine: 'remotion'; template: TemplateId };
+  /** Fase 0: tiempos por fase (preprocesado FFmpeg, bundle + composición, render), solo informativos. */
+  timings_ms: Record<string, number>;
 }
 
 /**
@@ -198,6 +200,12 @@ export async function renderReelWithRemotion(
   const art = sanitizeArtDirection(plan, validated.clips);
   const urls = assetUrls(port);
   const files: string[] = [];
+  const timings: Record<string, number> = {};
+  let t0 = Date.now();
+  const lap = (name: string) => {
+    timings[name] = Date.now() - t0;
+    t0 = Date.now();
+  };
 
   // Fase 1: FFmpeg
   const clips: ReelClip[] = [];
@@ -250,12 +258,14 @@ export async function renderReelWithRemotion(
   await fs.writeFile(path.join(jobDir, 'props.json'), propsJson, 'utf8');
   await fs.writeFile(LAST_PROPS_FILE, propsJson, 'utf8').catch(() => undefined);
 
+  lap('preprocess');
   // Fase 2: Remotion
   onProgress?.(0.32, 'Preparando composición (Remotion)');
   const [serveUrl, renderer] = await Promise.all([getBundle(), import('@remotion/renderer')]);
   const browserExecutable = process.env.REMOTION_BROWSER_EXECUTABLE || null;
   const composition = await renderer.selectComposition({ serveUrl, id: COMPOSITION_ID, inputProps: props, browserExecutable, logLevel: 'error' });
   const outputPath = path.join(jobDir, 'reel.mp4');
+  lap('bundle_and_composition');
   await renderer.renderMedia({
     composition,
     serveUrl,
@@ -279,8 +289,10 @@ export async function renderReelWithRemotion(
     onProgress: ({ progress }) => onProgress?.(0.35 + progress * 0.63, `Renderizando con Remotion ${Math.round(progress * 100)}%`),
   });
 
+  lap('render');
   return {
     outputPath,
+    timings_ms: timings,
     duration: Math.round((computeDurationInFrames(props) / FPS) * 100) / 100,
     clips: art.clips,
     coverage: validated.coverage,

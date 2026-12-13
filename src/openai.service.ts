@@ -44,6 +44,25 @@ export interface TokenUsage {
   reasoning_tokens: number;
   total_tokens: number;
   strategy: string;
+  /** Desglose informativo (fase 0): no interviene en ninguna decisión. */
+  details?: UsageDetails;
+}
+
+export interface UsageDetails {
+  /** Tokens de entrada servidos desde caché (implícita o explícita). */
+  cached_tokens: number | null;
+  /** Tokens de entrada por modalidad (Gemini: TEXT, VIDEO, AUDIO, IMAGE). */
+  input_by_modality?: Record<string, number>;
+  /** Tokens en caché por modalidad (Gemini). */
+  cached_by_modality?: Record<string, number>;
+}
+
+/** Resultado de un análisis con datos de medición: texto crudo del modelo y tiempos por fase. */
+export interface AnalysisTrace {
+  raw_text: string;
+  timings_ms: Record<string, number>;
+  /** Parámetros de la petición que influyen en coste y calidad (fps, resolución de medios, razonamiento...). */
+  request?: Record<string, unknown>;
 }
 
 export class AppError extends Error {
@@ -266,6 +285,7 @@ export async function checkApiKey(apiKey: string): Promise<void> {
 interface RawResult {
   text: string;
   usage: Omit<TokenUsage, 'strategy'>;
+  ms?: number;
 }
 
 interface Strategy {
@@ -280,7 +300,7 @@ export async function analyzeProperty(
   videoDuration: number,
   brandConfig?: BrandConfig,
   forcedStyle: VisualStyleId | null = null,
-): Promise<{ plan: ReelPlan; usage: TokenUsage }> {
+): Promise<{ plan: ReelPlan; usage: TokenUsage; trace: AnalysisTrace }> {
   const client = createClient(apiKey, 180_000, 1);
   const intro = `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\nNota del inmueble:\n"""\n${propertyInfo}\n"""\n\nFotogramas:`;
   const images = await Promise.all(
@@ -303,12 +323,22 @@ export async function analyzeProperty(
   let lastError: unknown;
   for (const [i, strategy] of strategies.entries()) {
     try {
+      const t0 = Date.now();
       const { text, usage } = await strategy.run();
+      const generateMs = Date.now() - t0;
       const normalized = normalizePlan(parseJson(text), { briefing: propertyInfo });
       if (forcedStyle) normalized.visual_style = forcedStyle;
       const plan = applyBrandToPlan(normalized, brandConfig);
       if (i > 0) console.warn(`[openai] plan obtenido con la estrategia de respaldo "${strategy.name}"`);
-      return { plan, usage: { ...usage, strategy: strategy.name } };
+      return {
+        plan,
+        usage: { ...usage, strategy: strategy.name },
+        trace: {
+          raw_text: text,
+          timings_ms: { generate: generateMs },
+          request: { model: MODEL, strategy: strategy.name, strategies_tried: i + 1, frames: frames.length, image_detail: 'low' },
+        },
+      };
     } catch (err) {
       lastError = err;
       if (!isCompatibilityError(err)) break;
@@ -360,6 +390,7 @@ async function callResponses(
       output_tokens: u?.output_tokens ?? 0,
       reasoning_tokens: u?.output_tokens_details?.reasoning_tokens ?? 0,
       total_tokens: u?.total_tokens ?? 0,
+      details: { cached_tokens: u?.input_tokens_details?.cached_tokens ?? null },
     },
   };
 }
@@ -403,6 +434,7 @@ async function callChat(
       output_tokens: u?.completion_tokens ?? 0,
       reasoning_tokens: u?.completion_tokens_details?.reasoning_tokens ?? 0,
       total_tokens: u?.total_tokens ?? 0,
+      details: { cached_tokens: u?.prompt_tokens_details?.cached_tokens ?? null },
     },
   };
 }

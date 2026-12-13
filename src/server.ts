@@ -1,6 +1,7 @@
 // Debe ir primero: carga .env antes de que los servicios lean sus variables (RENDER_ENGINE, etc.).
 import { envFileStatus, onEnvReload } from './env';
 import { MUSIC_CATALOG, isTrackAvailable, tracksForStyle, uncataloguedTracks } from './config/musicCatalog';
+import { RunRecorder, probeMedia, runLogEnabled, runsDir } from './runlog';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -22,6 +23,7 @@ import {
   type PropertyData,
   type ReelPlan,
   type TokenUsage,
+  type AnalysisTrace,
   hasValidPrice,
 } from './openai.service';
 import { buildDemoPlan, parsePropertyInfo } from './demo.service';
@@ -60,6 +62,8 @@ interface JobSummary {
   duration: number;
   has_music: boolean;
   usage: TokenUsage;
+  /** Carpeta del registro de la ejecución en runs/ (fase 0), o null si RUN_LOG=off. */
+  run_id: string | null;
   ai: { provider: 'gemini' | 'openai' | 'demo'; model: string | null };
   brand: { agencyName: string; primaryColor: string; showPrice: boolean; ctaText: string | null; logo: boolean; source: string };
 }
@@ -74,6 +78,8 @@ interface Job {
   createdAt: number;
   dir: string;
   outputPath: string | null;
+  /** Registro de la ejecución en runs/ (fase 0); también cuando el trabajo falla. */
+  runId?: string | null;
 }
 
 // Intencionadamente NO hay campo apiKey: la key solo existe en el closure del pipeline (BYOK).
@@ -132,6 +138,16 @@ async function runPipeline(
 ): Promise<void> {
   const job = jobs.get(jobId);
   if (!job) return;
+  // Fase 0: registro de la ejecución en runs/ (solo observa; nunca cambia el resultado).
+  const rec = new RunRecorder(jobId);
+  job.runId = rec.dir ? rec.id : null;
+  rec.mark('probe');
+  rec.set('input', {
+    analysis: analysis.kind,
+    forced_style: forcedStyle,
+    note: propertyInfo,
+    brand_show_price_requested: brand.showPrice,
+  });
   // Contrato showPrice: si la nota no trae un precio válido, se fuerza a false antes de pedir el plan,
   // para que el prompt, el plan y la end card no prometan un precio que no existe.
   if (brand.showPrice && !hasValidPrice(parsePropertyInfo(propertyInfo).price)) {
@@ -141,6 +157,9 @@ async function runPipeline(
   try {
     updateJob(jobId, { status: 'processing', progress: 8, step: 'Analizando vídeo' });
     const info = await probeVideo(videoPath);
+    rec.set('source', { info, probe: await probeMedia(videoPath) });
+    rec.mark('analysis');
+    let trace: AnalysisTrace | null = null;
 
     let plan: ReelPlan;
     let usage: TokenUsage;
@@ -148,7 +167,7 @@ async function runPipeline(
     if (analysis.kind === 'gemini') {
       // Vídeo nativo: sin extracción de fotogramas; Gemini ve el movimiento y escucha el audio.
       let model: string;
-      ({ plan, usage, model } = await analyzePropertyWithGemini(videoPath, propertyInfo, info.duration, {
+      ({ plan, usage, model, trace } = await analyzePropertyWithGemini(videoPath, propertyInfo, info.duration, {
         brand,
         forcedStyle,
         // Tramo 12–48 %: subida y procesado hasta 30 % (fase "vídeo"), análisis de 30 a 48 % (fase "IA").
@@ -160,7 +179,7 @@ async function runPipeline(
       const frames = await extractFrames(videoPath, path.join(job.dir, 'frames'), info);
 
       updateJob(jobId, { progress: 30, step: 'Analizando con IA (gpt-5.4)' });
-      ({ plan, usage } = await analyzeProperty(analysis.apiKey, propertyInfo, frames, info.duration, brand, forcedStyle));
+      ({ plan, usage, trace } = await analyzeProperty(analysis.apiKey, propertyInfo, frames, info.duration, brand, forcedStyle));
       await fs.rm(path.join(job.dir, 'frames'), { recursive: true, force: true });
       ai = { provider: 'openai', model: 'gpt-5.4' };
     } else {
@@ -173,6 +192,12 @@ async function runPipeline(
       }
       usage = { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, total_tokens: 0, strategy: 'demo' };
     }
+
+    rec.addTimings('ai', trace?.timings_ms);
+    if (trace?.request) rec.set('ai_request', trace.request);
+    if (trace) await rec.writeText('plan.raw.json', trace.raw_text);
+    await rec.writeJson('plan.json', plan);
+    rec.mark('render');
 
     const { engine: wanted, warning } = resolveEngine();
     if (warning) console.warn(`[job ${jobId}] ${warning}`);
@@ -214,6 +239,11 @@ async function runPipeline(
       result = await renderWithFfmpeg();
     }
 
+    rec.mark('record');
+    if ('timings_ms' in result) rec.addTimings('render', result.timings_ms);
+    const { outputPath: _out, ...renderData } = result;
+    await rec.writeJson('render.json', { engine, engine_warning: engineWarning, ...renderData });
+
     updateJob(jobId, {
       status: 'done',
       progress: 100,
@@ -241,6 +271,7 @@ async function runPipeline(
         duration: result.duration,
         has_music: result.hasMusic,
         usage,
+        run_id: rec.dir ? rec.id : null,
         brand: {
           agencyName: brand.agencyName,
           primaryColor: brand.primaryColor,
@@ -252,6 +283,16 @@ async function runPipeline(
       },
     });
     console.log(`[job ${jobId}] completado con ${engine} (${result.duration}s, ${usage.total_tokens} tokens)`);
+    // Después de entregar el reel: métricas del MP4, capturas y run.json (no retrasa la descarga).
+    await rec.recordOutput(result.outputPath, result.duration);
+    await rec.finish('done', {
+      ai,
+      engine,
+      engine_warning: engineWarning,
+      usage,
+      plan_stats: { clips_planned: plan.clips.length, clips_rendered: result.clips.length, duration: result.duration },
+    });
+    if (rec.dir) console.log(`[job ${jobId}] registro: ${rec.dir}`);
   } catch (err) {
     const error =
       err instanceof AppError
@@ -260,6 +301,7 @@ async function runPipeline(
     // Solo registramos el código y el detalle técnico de FFmpeg, nunca el objeto de error de OpenAI (BYOK).
     console.error(`[job ${jobId}] error ${error.code}`, err instanceof AppError ? '' : (err as Error).message);
     updateJob(jobId, { status: 'error', step: 'Error', error });
+    await rec.finish('error', { error });
   }
 }
 
@@ -391,8 +433,8 @@ app.get('/api/status/:jobId', (req, res) => {
     res.status(404).json({ error: { code: 'JOB_NOT_FOUND', message: 'Trabajo no encontrado o caducado.' } });
     return;
   }
-  const { status, progress, step, videoUrl, summary, error } = job;
-  res.json({ status, progress, step, videoUrl, summary, error });
+  const { status, progress, step, videoUrl, summary, error, runId } = job;
+  res.json({ status, progress, step, videoUrl, summary, error, run_id: runId ?? null });
 });
 
 app.get('/api/video/:jobId', (req, res) => {
@@ -454,6 +496,7 @@ function logConfig(when: string): void {
   console.log(`[config] Música: ${ready}/${tracks.length} pistas del catálogo en assets/music/${ready < tracks.length ? ' (las que faltan caen a otra del estilo o a assets/music.mp3)' : ''}`);
   const stray = uncataloguedTracks();
   if (stray.length) console.warn(`[config] Pistas en assets/music/ sin registrar en src/config/musicCatalog.ts: ${stray.join(', ')}`);
+  console.log(`[config] Registro de ejecuciones: ${runLogEnabled() ? runsDir() : 'desactivado (RUN_LOG=off)'}`);
 }
 
 onEnvReload(() => logConfig('.env modificado, aplicado a los siguientes trabajos'));

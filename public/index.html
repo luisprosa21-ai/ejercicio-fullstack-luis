@@ -599,6 +599,10 @@
         aiLabel +
         `Tokens: ${fmt.format(u.input_tokens)} entrada · ${fmt.format(u.output_tokens)} salida` +
         (u.reasoning_tokens ? ` (${fmt.format(u.reasoning_tokens)} razonamiento)` : '') +
+        (u.details?.input_by_modality
+          ? ` · entrada por tipo: ${Object.entries(u.details.input_by_modality).map(([k, v]) => `${k.toLowerCase()} ${fmt.format(v)}`).join(', ')}`
+          : '') +
+        (u.details?.cached_tokens ? ` · ${fmt.format(u.details.cached_tokens)} en caché` : '') +
         ` · ${fmt.format(u.total_tokens)} total` +
         (u.strategy ? ` · modo: ${u.strategy}` : '');
     }
