@@ -45,7 +45,7 @@ import {
 } from './openai.service';
 import { buildDemoPlan } from './demo.service';
 import { parsePropertyInfo } from './facts';
-import { analyzePropertyWithGemini, resolveAiProvider, resolveThinkingLevel } from './gemini.service';
+import { analyzePropertyWithGemini, resolveAiProvider, resolvePromptVersion, resolveThinkingLevel } from './gemini.service';
 import { loadBrandConfig, type BrandConfig } from './brand';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -866,6 +866,9 @@ function logConfig(when: string): void {
   const thinking = resolveThinkingLevel();
   console.log(`[config] Razonamiento de Gemini: ${thinking.name ?? 'por defecto del modelo (GEMINI_THINKING_LEVEL vacío)'}`);
   if (thinking.warning) console.warn(`[config] ${thinking.warning}`);
+  const promptVersion = resolvePromptVersion();
+  console.log(`[config] Prompt de Gemini: ${promptVersion.version}${promptVersion.version === 'v1' ? ' (por defecto; GEMINI_PROMPT_VERSION=v2 para el nuevo)' : ''}`);
+  if (promptVersion.warning) console.warn(`[config] ${promptVersion.warning}`);
   console.log(`[config] Seguridad: ${describeSecurity()}`);
   if (!authEnabled() && (process.env.RENDER || process.env.NODE_ENV === 'production')) {
     console.warn('[config] ⚠ Servidor público sin APP_API_KEY: cualquiera puede gastar tu cuota de Gemini. Define APP_API_KEY.');
