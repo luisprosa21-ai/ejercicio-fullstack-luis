@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "studio": "remotion studio remotion/index.ts --port=3100",
     "studio:last": "remotion studio remotion/index.ts --port=3100 --props=remotion/last-props.json",
-    "remotion:bundle": "remotion bundle remotion/index.ts --out-dir=build/remotion-bundle"
+    "remotion:bundle": "remotion bundle remotion/index.ts --out-dir=build/remotion-bundle",
+    "bench": "tsx scripts/bench.ts",
+    "compare": "tsx scripts/compare-runs.ts"
   },
   "engines": {
     "node": ">=20"

@@ -9,3 +9,7 @@ remotion/last-props.json
 !.env.example
 build/
 *.bundle
+# Fase 0: registros de ejecuciones y conjunto de referencia (contienen notas y capturas de clientes)
+runs/
+bench/*
+!bench/cases.example.json

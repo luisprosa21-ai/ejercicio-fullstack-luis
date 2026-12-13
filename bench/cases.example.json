@@ -1,0 +1,21 @@
+[
+  {
+    "name": "atico-vistas-mar",
+    "video": "C:/Users/tu-usuario/Videos/brutos/atico-vistas-mar.mp4",
+    "note": "Ático en venta en Creixell, 3 habitaciones, 2 baños, 110 m2, terraza con vistas al mar, 350.000 €",
+    "style": null
+  },
+  {
+    "name": "piso-urbano-alquiler",
+    "video": "bench/videos/piso-urbano.mov",
+    "note": "Piso en alquiler en Tarragona centro, 2 habitaciones, 1 baño, 75 m2, reformado, 950 €/mes",
+    "style": "urban_dynamic"
+  },
+  {
+    "name": "chalet-piscina-demo",
+    "video": "bench/videos/chalet.mp4",
+    "note": "Chalet en venta en Calafell con piscina y jardín, 4 habitaciones, 3 baños, 240 m2",
+    "style": "warm_minimal",
+    "demo": true
+  }
+]

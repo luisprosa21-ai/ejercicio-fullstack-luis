@@ -232,6 +232,28 @@ Cada inmobiliaria piloto se configura con un `brand.json` en la raíz (plantilla
 - Si `accentColor` apenas contrasta con `primaryColor`, el texto pasa a blanco o casi negro para que siga siendo legible.
 - El resumen del job (`summary.brand`) indica qué marca y logo se aplicaron.
 
+## Medición y conjunto de referencia (fase 0)
+
+Cada trabajo deja un registro en `runs/<fecha>_<job>/` (ignorado por git). Solo observa: no cambia el plan, los cortes ni el render, y si falla al escribir el trabajo sigue igual.
+
+| Archivo | Contenido |
+| --- | --- |
+| `run.json` | Estado, commit, configuración (`AI_PROVIDER`, `GEMINI_MODEL`, `GEMINI_VIDEO_FPS`, `RENDER_ENGINE`...), nota, metadatos del bruto (fps nominal y medio, VFR, `start_time`, rotación, audio, color), parámetros enviados a la IA, tokens (entrada por modalidad, en caché, razonamiento, salida), tiempos por fase y métricas del MP4 final (duración y fotogramas reales frente a los previstos). |
+| `plan.raw.json` | Respuesta de la IA tal cual. |
+| `plan.json` | Plan normalizado, con marca aplicada. |
+| `render.json` | Clips validados que se renderizaron, cobertura, dirección de arte y props de Remotion. |
+| `stills/`, `contact.jpg` | Una captura del reel por segundo y la hoja de contactos. |
+
+Variables: `RUN_LOG=off` lo desactiva, `RUNS_DIR` cambia la carpeta y `RUN_LOG_VIDEO=1` guarda también el reel. El estado del trabajo (`/api/status`) y el resumen incluyen `run_id`; la interfaz muestra los tokens por tipo y los servidos desde caché.
+
+**Conjunto de referencia** (`bench/`, también ignorado salvo el ejemplo):
+
+1. Copia `bench/cases.example.json` a `bench/cases.json` con 3–5 brutos reales (ruta, nota y estilo, o `null` para automático).
+2. Con el servidor en marcha: `npm run bench -- --repeat 2 --golden`. Guarda la primera ejecución de cada caso en `bench/golden/<caso>/` y la segunda sirve para medir la variación natural del modelo con el mismo código.
+3. Tras un cambio: `npm run bench` y `npm run compare -- --golden <caso> latest --out informe.md`. El informe compara tokens, tiempos, cortes clip a clip, el MP4 final y el parecido visual (SSIM) de las capturas.
+
+Si el servidor usa OpenAI, `npm run bench` lee la key de `OPENAI_API_KEY` en el entorno del script; no se guarda en ningún archivo.
+
 ## Modo demo
 
 Activa el interruptor **Modo demo** en la interfaz para probar la app sin API key de OpenAI: no se llama a la IA ni se extraen fotogramas; los datos se leen de la nota con expresiones regulares (precio, m², habitaciones, baños, tipo, operación, ubicación) y se montan 6 clips repartidos uniformemente con rótulos genéricos. Sirve para validar FFmpeg, la música, la fuente y la UI sin coste. Para desactivarlo en producción: variable de entorno `DEMO_MODE=false`.
