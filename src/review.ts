@@ -59,7 +59,7 @@ export interface ReviewPayload {
     watermark: boolean;
   };
   /** Vídeo bruto para el visor: /api/jobs/:jobId/source (si el navegador no tiene el archivo local). */
-  source: { url: string; vertical: boolean; width: number; height: number };
+  source: { url: string; proxyStatusUrl: string; vertical: boolean; width: number; height: number };
   /** Fuentes propias de la agencia por familia visual (null = las de la plantilla). */
   fonts: Record<string, { titleUrl: string | null; bodyUrl: string | null }>;
   limits: typeof MANUAL_LIMITS;
@@ -118,7 +118,7 @@ export async function buildReview(
       priceAvailable: hasValidPrice(plan.property.price),
       watermark: brand.watermark !== false,
     },
-    source: { url: `/api/jobs/${jobId}/source`, vertical: info.isVertical, width: info.width, height: info.height },
+    source: { url: `/api/jobs/${jobId}/source`, proxyStatusUrl: `/api/jobs/${jobId}/proxy`, vertical: info.isVertical, width: info.width, height: info.height },
     fonts: fontUrls,
     limits: MANUAL_LIMITS,
     recommended: RECOMMENDED,

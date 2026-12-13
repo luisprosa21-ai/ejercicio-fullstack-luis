@@ -6,6 +6,9 @@ import type { ReelClip, ReelProps } from '../types';
 import { BrandLogo, Music, useBrandFonts } from './common';
 import { EndCard } from './EndCard';
 
+/** Precarga de cada plano en la vista previa del navegador (≈ 1,5 s a 30 fps). */
+export const PREVIEW_PREMOUNT_FRAMES = 45;
+
 export type ClipRenderer = (clip: ReelClip, index: number) => React.ReactNode;
 
 /**
@@ -30,7 +33,9 @@ export const ReelScaffold: React.FC<{
       );
     }
     items.push(
-      <TransitionSeries.Sequence key={`c${i}`} durationInFrames={clip.durationInFrames}>
+      // Solo en el visor del editor: el siguiente <Html5Video> se monta y busca su fotograma 1,5 s antes del
+      // corte, así no hay tirones al cambiar de plano. En el render (sin preview) no cambia nada.
+      <TransitionSeries.Sequence key={`c${i}`} durationInFrames={clip.durationInFrames} premountFor={clip.preview ? PREVIEW_PREMOUNT_FRAMES : undefined}>
         {renderClip(clip, i)}
       </TransitionSeries.Sequence>,
     );

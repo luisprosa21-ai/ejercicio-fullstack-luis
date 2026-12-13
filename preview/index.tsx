@@ -13,29 +13,39 @@ import { buildPreviewProps, type PreviewInput } from '../src/reel-props';
 
 type Listener = (frame: number) => void;
 
+/** Tramo en bucle ("Solo este plano"); null = reel completo. Fotogramas inclusivos. */
+export type PlaybackRange = { inFrame: number; outFrame: number } | null;
+
 interface Handle {
   setProps: (props: ReelProps) => void;
   /** El salto se aplica después de que el reproductor tenga las props nuevas (duración incluida). */
   seek: (frame: number) => void;
+  setRange: (range: PlaybackRange) => void;
   player: () => PlayerRef | null;
 }
 
 let root: Root | null = null;
 let handle: Handle | null = null;
-let pending: { props?: ReelProps; frame?: number } = {};
+let pending: { props?: ReelProps; frame?: number; range?: PlaybackRange } = {};
 const frameListeners = new Set<Listener>();
 
 const PreviewApp: React.FC<{ initial: ReelProps; onReady: (h: Handle) => void }> = ({ initial, onReady }) => {
   const [props, setProps] = useState(initial);
   const [seek, setSeek] = useState<{ frame: number } | null>(null);
+  const [range, setRange] = useState<PlaybackRange>(null);
   const ref = useRef<PlayerRef>(null);
   useEffect(() => {
-    onReady({ setProps, seek: (frame) => setSeek({ frame }), player: () => ref.current });
+    onReady({ setProps, seek: (frame) => setSeek({ frame }), setRange, player: () => ref.current });
   }, [onReady]);
+  const duration = computeDurationInFrames(props);
+  // El tramo se ajusta a la duración actual (al recortar un plano el reel puede acortarse).
+  const loopRange = range ? clampRange(range, duration) : null;
   // setProps y setSeek del mismo tick se confirman juntos: el salto ya ve la duración nueva.
   useEffect(() => {
     if (!seek) return;
-    ref.current?.seekTo(Math.min(seek.frame, computeDurationInFrames(props) - 1));
+    const lo = loopRange ? loopRange.inFrame : 0;
+    const hi = loopRange ? loopRange.outFrame : duration - 1;
+    ref.current?.seekTo(Math.max(lo, Math.min(seek.frame, hi)));
     setSeek(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seek]);
@@ -51,11 +61,16 @@ const PreviewApp: React.FC<{ initial: ReelProps; onReady: (h: Handle) => void }>
       ref={ref}
       component={RealEstateReel}
       inputProps={props}
-      durationInFrames={computeDurationInFrames(props)}
+      durationInFrames={duration}
       compositionWidth={WIDTH}
       compositionHeight={HEIGHT}
       fps={FPS}
       controls
+      // "Solo este plano": bucle continuo sobre el tramo. "Reel completo": de principio a fin y se queda al final.
+      inFrame={loopRange ? loopRange.inFrame : null}
+      outFrame={loopRange ? loopRange.outFrame : null}
+      loop={Boolean(loopRange)}
+      moveToBeginningWhenEnded={false}
       showVolumeControls
       clickToPlay
       spaceKeyToPlayOrPause
@@ -68,6 +83,12 @@ const PreviewApp: React.FC<{ initial: ReelProps; onReady: (h: Handle) => void }>
   );
 };
 
+function clampRange(range: NonNullable<PlaybackRange>, duration: number): PlaybackRange {
+  const inFrame = Math.max(0, Math.min(Math.round(range.inFrame), duration - 2));
+  const outFrame = Math.max(inFrame + 1, Math.min(Math.round(range.outFrame), duration - 1));
+  return { inFrame, outFrame };
+}
+
 /** Monta el visor en el elemento dado (normalmente <div id="remotion-preview">). */
 export function mountPreview(element: HTMLElement, props: ReelProps): void {
   unmountPreview();
@@ -78,6 +99,7 @@ export function mountPreview(element: HTMLElement, props: ReelProps): void {
       onReady={(h) => {
         handle = h;
         if (pending.props) h.setProps(pending.props);
+        if (pending.range !== undefined) h.setRange(pending.range);
         if (pending.frame !== undefined) h.seek(pending.frame);
         pending = {};
       }}
@@ -96,6 +118,20 @@ export function seekToFrame(frame: number): void {
   const f = Math.max(0, Math.round(frame));
   if (handle) handle.seek(f);
   else pending.frame = f;
+}
+
+/** Tramo en bucle (inFrame/outFrame del <Player>) o null para el reel completo. */
+export function setPlaybackRange(range: PlaybackRange): void {
+  if (handle) handle.setRange(range);
+  else pending.range = range;
+}
+
+export function isPlaying(): boolean {
+  return handle?.player()?.isPlaying() ?? false;
+}
+
+export function playPreview(): void {
+  handle?.player()?.play();
 }
 
 export function pausePreview(): void {

@@ -16,6 +16,7 @@ import {
 import { sanitizeNote, suspiciousPhrases } from './note';
 import { auditReel, type AuditResult } from './audit';
 import { normalizeLoudness, type LoudnessResult } from './loudness';
+import { makePreviewProxy } from './proxy';
 import { buildReview, frameAt, logoExtension, validateRenderRequest, type ReviewPayload } from './review';
 import { RenderTimeoutError } from './remotion.service';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -111,6 +112,8 @@ interface Job {
   review?: ReviewPayload;
   /** Última actividad: los trabajos en revisión caducan por inactividad, no por antigüedad. */
   touchedAt?: number;
+  /** Proxy ligero del bruto para el visor del editor (nunca se usa en el render). */
+  proxy?: { status: 'pending' | 'ready' | 'failed'; path: string; ms?: number; bytes?: number | null };
 }
 
 /** Lo que el render necesita del análisis: sin AI ni key; permite renderizar una o varias veces. */
@@ -265,12 +268,26 @@ async function runPipeline(
       rec.mark('review');
       await rec.finish('review', { warnings });
       updateJob(jobId, { status: 'review', progress: 50, step: 'Listo para revisar', review, touchedAt: Date.now() });
+      // El proxy del visor se genera en segundo plano: el editor se abre ya con el archivo local o el bruto.
+      void buildPreviewProxy(jobId, rec);
       return;
     }
     await renderStage(jobId, state, false);
   } catch (err) {
     await failJob(jobId, rec, warnings, err);
   }
+}
+
+async function buildPreviewProxy(jobId: string, rec: RunRecorder): Promise<void> {
+  const job = jobs.get(jobId);
+  if (!job?.state) return;
+  job.proxy = { status: 'pending', path: path.join(job.dir, 'preview-proxy.mp4') };
+  const result = await makePreviewProxy(job.state.videoPath, job.proxy.path);
+  if (!jobs.has(jobId)) return;
+  job.proxy = { ...job.proxy, status: result.ok ? 'ready' : 'failed', ms: result.ms, bytes: result.bytes };
+  rec.set('preview_proxy', { ok: result.ok, ms: result.ms, bytes: result.bytes, reason: result.reason ?? null });
+  const mb = result.bytes ? ` · ${(result.bytes / 1024 / 1024).toFixed(1)} MB` : '';
+  console.log(`[job ${jobId.slice(0, 8)}] proxy del visor ${result.ok ? 'listo' : `falló (${result.reason})`} en ${(result.ms / 1000).toFixed(1)} s${mb}`);
 }
 
 async function failJob(jobId: string, rec: RunRecorder, warnings: string[], err: unknown): Promise<void> {
@@ -715,13 +732,27 @@ function previewFonts(jobId: string): Record<string, { titleUrl: string | null; 
  */
 app.get('/api/jobs/:jobId/source', (req, res) => {
   const job = reviewJob(req.params.jobId);
-  const file = job?.state?.videoPath;
+  // ?proxy=1: versión ligera (540p, keyframe cada 0,5 s) para el visor; el render usa siempre el bruto.
+  const wantsProxy = req.query.proxy !== undefined;
+  const file = wantsProxy ? (job?.proxy?.status === 'ready' ? job.proxy.path : undefined) : job?.state?.videoPath;
   if (!file || !existsSync(file)) {
     res.status(404).end();
     return;
   }
   res.set('Cache-Control', 'private, max-age=3600');
   res.sendFile(file, { acceptRanges: true });
+});
+
+/** Estado del proxy del visor: el editor cambia a él en cuanto está listo. */
+app.get('/api/jobs/:jobId/proxy', (req, res) => {
+  const job = reviewJob(req.params.jobId);
+  if (!job) {
+    res.status(404).json({ error: { code: 'JOB_NOT_FOUND', message: 'Trabajo no encontrado o caducado.' } });
+    return;
+  }
+  const status = job.proxy?.status ?? 'pending';
+  res.set('Cache-Control', 'no-store');
+  res.json({ status, url: status === 'ready' ? `/api/jobs/${req.params.jobId}/source?proxy=1` : null, ms: job.proxy?.ms ?? null });
 });
 
 /** Fuentes de assets/fonts para el visor (solo archivos de fuente, nunca fuera de assets/fonts). */
