@@ -203,6 +203,53 @@
     .clips li span:first-child { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 96px; }
     .clip-meta { color: var(--muted); margin-left: 4px; font-size: .75rem; }
     .usage { margin-top: 18px; font-size: .8rem; color: var(--muted); background: var(--bg); padding: 10px 12px; border-radius: 10px; }
+    .btn-row { display: flex; gap: 10px; }
+    .btn-row .btn { flex: 1; }
+    .btn.ghost { background: #fff; border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
+    /* ---- Editor (revisión antes del render) ---- */
+    .editor { grid-column: 1 / -1; }
+    .editor-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; }
+    .editor-top label { margin-top: 0; }
+    .ed-section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+    .ed-section > h3 { margin: 0 0 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    .total { font-size: .85rem; font-weight: 600; color: var(--turquoise-dark); }
+    .total.over { color: var(--danger); }
+    .clip-row {
+      display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 14px; padding: 14px; margin-top: 10px;
+      border: 1px solid var(--line); border-radius: 12px; background: #fbfcfd;
+    }
+    .clip-row.hook { border-color: var(--yellow); background: #fffdf3; }
+    .clip-row img { width: 84px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px; background: var(--ink-2); }
+    .clip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .85rem; }
+    .clip-head b { font-size: .9rem; }
+    .badge { font-size: .7rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: rgba(29,184,154,.14); color: var(--turquoise-dark); }
+    .badge.hook { background: rgba(245,194,0,.25); color: #6b5500; }
+    .times { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: .82rem; }
+    .stepper { display: inline-flex; align-items: center; gap: 4px; }
+    .stepper span { min-width: 92px; text-align: center; font-variant-numeric: tabular-nums; }
+    .mini {
+      border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 4px 8px; font: inherit; font-size: .78rem;
+      cursor: pointer; color: var(--ink);
+    }
+    .mini:hover:not(:disabled) { border-color: var(--turquoise); }
+    .mini:disabled { opacity: .4; cursor: not-allowed; }
+    .mini.danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+    .clip-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 12px; margin-top: 10px; }
+    .clip-fields label, .end-fields label { margin: 0 0 3px; font-size: .75rem; font-weight: 600; color: var(--muted); }
+    .clip-fields input, .clip-fields select, .end-fields input { padding: 7px 9px; font-size: .88rem; }
+    .clip-actions { display: flex; flex-direction: column; gap: 6px; }
+    .check { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; font-weight: 500; margin: 0; cursor: pointer; }
+    .soft-warn { color: #8a6d00; font-size: .74rem; margin-top: 2px; min-height: 1em; }
+    .add-clip { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px 12px; align-items: end; }
+    .add-clip label { margin: 0 0 3px; font-size: .75rem; color: var(--muted); }
+    .add-clip input { padding: 7px 9px; font-size: .88rem; }
+    .end-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 12px; }
+    .toggles { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; }
+    .brand-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: center; }
+    .brand-grid img { max-height: 48px; max-width: 160px; object-fit: contain; background: var(--ink-2); border-radius: 6px; padding: 4px; }
+    input[type=color] { width: 54px; height: 34px; border: 1px solid var(--line); border-radius: 8px; padding: 2px; background: #fff; vertical-align: middle; }
+    audio { width: 100%; height: 34px; margin-top: 6px; }
+    @media (max-width: 640px) { .clip-row { grid-template-columns: 64px minmax(0, 1fr); } .clip-row img { width: 64px; } .clip-actions { flex-direction: row; grid-column: 1 / -1; } }
   </style>
 </head>
 <body>
@@ -250,12 +297,16 @@
           <option value="editorial_luxury">Editorial Luxury</option>
           <option value="urban_dynamic">Urban Dynamic</option>
           <option value="warm_minimal">Warm Minimal</option>
+          <option value="bold_showcase">Bold Showcase</option>
         </select>
 
         <label for="propertyInfo">Nota del inmueble</label>
         <textarea id="propertyInfo" name="propertyInfo" placeholder="Ej.: Ático en venta en Marbella, 450.000 €, 110 m², 3 habitaciones, 2 baños, terraza con vistas al mar y piscina comunitaria." required></textarea>
 
-        <button class="btn" type="submit" id="submit">Generar reel</button>
+        <div class="btn-row">
+          <button class="btn" type="submit" id="submitReview" data-mode="review">Analizar y revisar</button>
+          <button class="btn ghost" type="submit" id="submit" data-mode="auto">Generar sin revisar</button>
+        </div>
         <div class="privacy" id="privacyNote">Tu API key no se guarda en el servidor, en el navegador ni en los logs.</div>
         <div class="alert" id="alert" role="alert"></div>
       </form>
@@ -296,6 +347,81 @@
         </div>
       </div>
     </section>
+
+    <section class="card editor" id="editor" hidden>
+      <h2>Revisa y ajusta el reel</h2>
+      <p class="sub">La IA ya ha propuesto los planos. Ajusta tiempos, orden, textos, estilo, música y cierre; los cambios no vuelven a llamar a la IA.</p>
+
+      <div class="editor-top">
+        <div>
+          <label for="edStyle">Estilo visual</label>
+          <select id="edStyle"></select>
+        </div>
+        <div>
+          <label for="edMusic">Música</label>
+          <select id="edMusic"></select>
+          <audio id="edAudio" controls preload="none"></audio>
+        </div>
+        <div>
+          <div class="total" id="edTotal"></div>
+          <button class="btn" type="button" id="edRender">Renderizar vídeo final</button>
+        </div>
+      </div>
+      <div class="alert" id="edAlert" role="alert"></div>
+      <div class="demo-note" id="edWarnings"></div>
+
+      <div class="ed-section">
+        <h3>Hook <span class="hint" id="hookHint"></span></h3>
+        <input type="text" id="edHook" maxlength="80" />
+        <div class="soft-warn" id="hookWarn"></div>
+      </div>
+
+      <div class="ed-section">
+        <h3>Planos <span class="hint">El primero es el hook. Mínimo 1 s por plano · máximo 60 s en total.</span></h3>
+        <div id="edClips"></div>
+        <h3 style="margin-top:18px">+ Añadir clip</h3>
+        <div class="add-clip">
+          <div><label for="addStart">Inicio (s)</label><input type="text" inputmode="decimal" id="addStart" /></div>
+          <div><label for="addEnd">Fin (s)</label><input type="text" inputmode="decimal" id="addEnd" /></div>
+          <div><label for="addRoom">Estancia</label><input type="text" id="addRoom" maxlength="40" placeholder="Ej.: Terraza" /></div>
+          <div><label for="addTitle">Título (opcional)</label><input type="text" id="addTitle" maxlength="80" /></div>
+          <button class="mini" type="button" id="addClip" style="padding:9px">Añadir clip</button>
+        </div>
+      </div>
+
+      <div class="ed-section">
+        <h3>Tarjeta final</h3>
+        <div class="end-fields">
+          <div><label for="endHeadline">Titular</label><input type="text" id="endHeadline" maxlength="80" /></div>
+          <div><label for="endDetails">Línea de datos</label><input type="text" id="endDetails" maxlength="160" /></div>
+          <div><label for="endCta">Llamada a la acción</label><input type="text" id="endCta" maxlength="60" /></div>
+        </div>
+        <div class="toggles">
+          <label class="check"><input type="checkbox" id="endShowPrice" /> Mostrar precio</label>
+          <label class="check"><input type="checkbox" id="endShowLocation" checked /> Mostrar ubicación</label>
+          <label class="check"><input type="checkbox" id="endShowArea" checked /> Mostrar m²</label>
+          <label class="check"><input type="checkbox" id="endShowCta" checked /> Mostrar CTA final</label>
+        </div>
+      </div>
+
+      <div class="ed-section">
+        <h3>Marca</h3>
+        <div class="brand-grid">
+          <div>
+            <label for="edLogo">Logo de la agencia</label>
+            <select id="edLogo">
+              <option value="brand">Logo de brand.json</option>
+              <option value="upload">Subir otro logo…</option>
+              <option value="none">Sin logo</option>
+            </select>
+            <input type="file" id="edLogoFile" accept="image/png,image/jpeg,image/webp" hidden />
+          </div>
+          <img id="edLogoPreview" alt="Vista previa del logo" hidden />
+          <label class="check"><input type="checkbox" id="edWatermark" checked /> Usar también como marca de agua en los planos</label>
+          <label class="check">Color de acento <input type="color" id="edAccent" /></label>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script>
@@ -309,6 +435,7 @@
     let pollTimer = null;
     let aiProvider = 'openai';
     let authRequired = false;
+    let accessKey = '';
     // La clave de acceso se guarda solo en esta pestaña (sessionStorage), nunca en localStorage.
     const savedAccessKey = () => { try { return sessionStorage.getItem('reelAccessKey') || ''; } catch { return ''; } };
 
@@ -347,7 +474,7 @@
       document.querySelector('[data-phase="frames"]').textContent = demo
         ? 'Análisis del vídeo'
         : gemini ? 'Subida y procesado del vídeo (Gemini)' : 'Extracción de fotogramas';
-      $('submit').textContent = demo ? 'Generar reel (demo)' : 'Generar reel';
+      $('submit').textContent = demo ? 'Generar sin revisar (demo)' : 'Generar sin revisar';
     });
 
     const ERROR_HINTS = {
@@ -426,12 +553,16 @@
     }
     function setBusy(busy) {
       $('submit').disabled = busy;
-      $('submit').textContent = busy ? 'Procesando…' : $('demoMode').checked ? 'Generar reel (demo)' : 'Generar reel';
+      $('submitReview').disabled = busy;
+      $('edRender').disabled = busy;
+      $('submit').textContent = busy ? 'Procesando…' : $('demoMode').checked ? 'Generar sin revisar (demo)' : 'Generar sin revisar';
+      $('edRender').textContent = busy ? 'Renderizando…' : 'Renderizar vídeo final';
     }
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       hideError();
+      const mode = e.submitter?.dataset.mode === 'auto' ? 'auto' : 'review';
       const demo = $('demoMode').checked;
       let apiKey = $('apiKey').value.replace(/[\u200B-\u200D\u2060\uFEFF\u00A0]/g, '').trim();
       for (let i = 0; i < 3; i++) apiKey = apiKey.replace(/^["'`]+|["'`]+$/g, '').replace(/^bearer\s+/i, '').trim();
@@ -440,7 +571,7 @@
       if (!selectedFile) return showError({ code: 'NO_VIDEO', message: 'Selecciona un vídeo del inmueble.' });
       if (propertyInfo.length < 10) return showError({ code: 'INVALID_PROPERTY_INFO', message: 'Describe el inmueble con al menos 10 caracteres.' });
 
-      const accessKey = $('accessKey').value.trim();
+      accessKey = $('accessKey').value.trim();
       if (authRequired && !accessKey) return showError({ code: 'UNAUTHORIZED', message: 'Introduce la clave de acceso del servidor.' });
       try { if (accessKey) sessionStorage.setItem('reelAccessKey', accessKey); } catch {}
       const authHeaders = accessKey ? { 'X-API-Key': accessKey } : {};
@@ -448,7 +579,7 @@
       setBusy(true);
       if (!demo && aiProvider !== 'gemini') {
         // Validación previa de la key (sin coste de tokens) para no esperar a subir un vídeo pesado y fallar después.
-        $('submit').textContent = 'Validando API key…';
+        e.submitter.textContent = 'Validando API key…';
         try {
           const check = await fetch('/api/check-key', {
             method: 'POST',
@@ -482,7 +613,8 @@
 
       // XHR en lugar de fetch para poder mostrar el progreso real de subida.
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/process');
+      xhr.open('POST', mode === 'review' ? '/api/analyze' : '/api/process');
+      $('editor').hidden = true;
       if (accessKey) xhr.setRequestHeader('X-API-Key', accessKey);
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable) setProgress((ev.loaded / ev.total) * 15, `Subiendo vídeo… ${Math.round((ev.loaded / ev.total) * 100)}%`);
@@ -513,6 +645,12 @@
           }
           setPhase(phaseFor(job.progress, job.status));
           setProgress(15 + job.progress * 0.85, job.step);
+          if (job.status === 'review') {
+            finish();
+            $('progressWrap').classList.remove('show');
+            openEditor(job.review);
+            return;
+          }
           if (job.status === 'done') {
             finish();
             renderResult(job);
@@ -527,6 +665,294 @@
       tick();
     }
     function finish() { clearTimeout(pollTimer); setBusy(false); }
+
+    // ===================== Editor en dos pasos (revisión humana antes del render) =====================
+    const LAYOUT_LABELS = {
+      lower_third_left: 'Rótulo inferior',
+      top_badge: 'Etiqueta superior',
+      center_bold: 'Centrado grande',
+      clean_no_text: 'Sin texto (plano limpio)',
+    };
+    const STYLE_LABELS = { editorial_luxury: 'Editorial Luxury', urban_dynamic: 'Urban Dynamic', warm_minimal: 'Warm Minimal', bold_showcase: 'Bold Showcase' };
+    let ed = null; // { review, clips, jobId }
+    const r1 = (n) => Math.round(n * 10) / 10;
+    const words = (t) => (t || '').trim().split(/\s+/).filter(Boolean).length;
+    const fmtSec = (n) => `${r1(n).toFixed(1)} s`;
+    const el = (tag, props = {}, children = []) => {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') node.className = v;
+        else if (k === 'text') node.textContent = v;
+        else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+        else node[k] = v;
+      }
+      node.append(...children);
+      return node;
+    };
+    const authHeader = () => (accessKey ? { 'X-API-Key': accessKey } : {});
+
+    function openEditor(review) {
+      const plan = review.plan;
+      ed = {
+        review,
+        jobId: review.jobId,
+        // Copia editable: el texto de los planos limpios se conserva para poder volver a mostrarlo.
+        clips: plan.clips.map((c) => ({ ...c, _prevLayout: c.text_layout === 'clean_no_text' ? 'lower_third_left' : c.text_layout })),
+      };
+      $('edStyle').replaceChildren(...review.styles.map((st) => el('option', { value: st.id, text: STYLE_LABELS[st.id] || st.id, title: st.brief })));
+      $('edStyle').value = plan.visual_style;
+      const tracks = [{ id: 'none', label: 'Sin música' }, ...review.music.tracks];
+      $('edMusic').replaceChildren(...tracks.map((t) => el('option', { value: t.id, text: t.label + (t.mood ? ` · ${t.mood}` : '') })));
+      $('edMusic').value = tracks.some((t) => t.id === review.music.selected) ? review.music.selected : (review.music.tracks[0]?.id || 'none');
+      updateAudio();
+      $('edHook').value = plan.hook_title || '';
+      $('hookHint').textContent = `(recomendado ≤ ${review.recommended.hookWords} palabras)`;
+      $('endHeadline').value = plan.end_card.headline || '';
+      $('endDetails').value = plan.end_card.details_line || '';
+      $('endCta').value = plan.end_card.cta || '';
+      $('endShowPrice').checked = review.brand.showPrice && review.brand.priceAvailable;
+      $('endShowPrice').disabled = !review.brand.priceAvailable;
+      $('endShowPrice').parentElement.title = review.brand.priceAvailable ? '' : 'La nota no incluye un precio válido';
+      $('endShowLocation').checked = true;
+      $('endShowArea').checked = true;
+      $('endShowCta').checked = true;
+      $('edAccent').value = review.brand.primaryColor;
+      $('edWatermark').checked = review.brand.watermark;
+      $('edLogo').value = review.brand.hasLogo ? 'brand' : 'none';
+      $('edLogo').querySelector('option[value=brand]').disabled = !review.brand.hasLogo;
+      $('edLogoFile').value = '';
+      updateLogoPreview();
+      const warnings = review.warnings || [];
+      $('edWarnings').replaceChildren(...warnings.map((w) => el('div', { text: `⚠ ${w}` })));
+      $('edWarnings').classList.toggle('show', warnings.length > 0);
+      $('edAlert').classList.remove('show');
+      $('editor').hidden = false;
+      renderClips();
+      checkHook();
+      $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function updateAudio() {
+      const id = $('edMusic').value;
+      const audio = $('edAudio');
+      audio.pause();
+      if (!ed || id === 'none') { audio.removeAttribute('src'); audio.hidden = true; return; }
+      audio.hidden = false;
+      audio.src = ed.review.music.previewBase + encodeURIComponent(id);
+    }
+    $('edMusic').addEventListener('change', updateAudio);
+
+    function updateLogoPreview() {
+      const choice = $('edLogo').value;
+      const img = $('edLogoPreview');
+      const file = $('edLogoFile').files[0];
+      if (choice === 'upload' && file) { img.src = URL.createObjectURL(file); img.hidden = false; }
+      else if (choice === 'brand' && ed?.review.brand.logoPreview) { img.src = ed.review.brand.logoPreview; img.hidden = false; }
+      else img.hidden = true;
+      $('edWatermark').disabled = choice === 'none';
+    }
+    $('edLogo').addEventListener('change', () => {
+      if ($('edLogo').value === 'upload') $('edLogoFile').click();
+      updateLogoPreview();
+    });
+    $('edLogoFile').addEventListener('change', () => {
+      const file = $('edLogoFile').files[0];
+      if (file && (file.size > 2 * 1024 * 1024 || !/^image\/(png|jpeg|webp)$/.test(file.type))) {
+        $('edLogoFile').value = '';
+        edError('El logo debe ser PNG, JPG o WebP de 2 MB como máximo.');
+      }
+      if (!$('edLogoFile').files[0] && $('edLogo').value === 'upload') $('edLogo').value = ed?.review.brand.hasLogo ? 'brand' : 'none';
+      updateLogoPreview();
+    });
+
+    function checkHook() {
+      const n = words($('edHook').value);
+      const max = ed?.review.recommended.hookWords ?? 4;
+      $('hookWarn').textContent = n > max ? `Tiene ${n} palabras: en móvil se lee mejor con ${max} o menos.` : '';
+    }
+    $('edHook').addEventListener('input', checkHook);
+
+    function totalSec() { return ed.clips.reduce((sum, c) => sum + (c.end_sec - c.start_sec), 0); }
+    function updateTotal() {
+      const total = totalSec();
+      const max = ed.review.limits.maxTotalSec;
+      $('edTotal').textContent = `Duración: ${fmtSec(total)} + 3 s de cierre · ${ed.clips.length} planos`;
+      $('edTotal').classList.toggle('over', total > max);
+      if (total > max) $('edTotal').textContent += ` — supera el máximo de ${max} s`;
+    }
+
+    function thumbUrl(c) { return `/api/frame/${ed.jobId}?t=${r1((c.start_sec + c.end_sec) / 2)}`; }
+
+    /** Ajusta inicio/fin respetando [0, duración del bruto] y la duración mínima del plano. */
+    function nudge(i, field, delta) {
+      const c = ed.clips[i];
+      const { minClipSec } = ed.review.limits;
+      const dur = ed.review.sourceDuration;
+      if (field === 'start_sec') c.start_sec = r1(Math.min(Math.max(0, c.start_sec + delta), c.end_sec - minClipSec));
+      else c.end_sec = r1(Math.max(Math.min(dur, c.end_sec + delta), c.start_sec + minClipSec));
+      renderClips();
+    }
+    function move(i, dir) {
+      const j = i + dir;
+      if (j < 0 || j >= ed.clips.length) return;
+      [ed.clips[i], ed.clips[j]] = [ed.clips[j], ed.clips[i]];
+      renderClips();
+    }
+
+    function clipRow(c, i) {
+      const { minClipSec } = ed.review.limits;
+      const dur = ed.review.sourceDuration;
+      const len = c.end_sec - c.start_sec;
+      const hook = i === 0;
+      const showsText = c.text_layout !== 'clean_no_text';
+      const titleMax = ed.review.recommended.titleWords;
+
+      const head = el('div', { class: 'clip-head' }, [
+        el('b', { text: `${i + 1}. ${c.room || c.block || 'Plano'}` }),
+        el('span', { class: hook ? 'badge hook' : 'badge', text: hook ? 'Hook' : fmtSec(len) }),
+        hook ? el('span', { class: 'badge', text: fmtSec(len) }) : '',
+      ]);
+      const stepper = (label, field, value, canDown, canUp) =>
+        el('div', { class: 'stepper' }, [
+          el('button', { class: 'mini', type: 'button', text: '−0,5 s', disabled: !canDown, title: `${label} −0,5 s`, onclick: () => nudge(i, field, -0.5) }),
+          el('span', { text: `${label} ${value.toFixed(1)}` }),
+          el('button', { class: 'mini', type: 'button', text: '+0,5 s', disabled: !canUp, title: `${label} +0,5 s`, onclick: () => nudge(i, field, 0.5) }),
+        ]);
+      const times = el('div', { class: 'times' }, [
+        stepper('Inicio', 'start_sec', c.start_sec, c.start_sec > 0, c.end_sec - c.start_sec > minClipSec + 0.001),
+        stepper('Fin', 'end_sec', c.end_sec, c.end_sec - c.start_sec > minClipSec + 0.001, c.end_sec < dur - 0.001),
+      ]);
+
+      const field = (label, input, warn) => el('div', {}, [el('label', { text: label }), input, ...(warn ? [warn] : [])]);
+      const room = el('input', { type: 'text', value: c.room || '', maxLength: 40, oninput: (e) => { c.room = e.target.value; head.firstChild.textContent = `${i + 1}. ${c.room || c.block || 'Plano'}`; } });
+      const layout = el('select', {}, ed.review.layouts.map((l) => el('option', { value: l, text: LAYOUT_LABELS[l] || l })));
+      layout.value = c.text_layout;
+      const titleWarn = el('div', { class: 'soft-warn' });
+      const checkTitle = () => {
+        const n = words(c.caption);
+        titleWarn.textContent = n > titleMax ? `${n} palabras: mejor ${titleMax} o menos.` : '';
+      };
+      const caption = el('input', { type: 'text', value: c.caption || '', maxLength: 80, disabled: !showsText, oninput: (e) => { c.caption = e.target.value; checkTitle(); } });
+      const subtitle = el('input', { type: 'text', value: c.subtitle_detail || '', maxLength: 60, disabled: !showsText, oninput: (e) => { c.subtitle_detail = e.target.value; } });
+      checkTitle();
+      const toggle = el('input', { type: 'checkbox', checked: showsText });
+      // Mostrar/ocultar texto solo cambia el layout: el texto escrito no se borra.
+      toggle.addEventListener('change', () => {
+        if (toggle.checked) c.text_layout = c._prevLayout || 'lower_third_left';
+        else { if (c.text_layout !== 'clean_no_text') c._prevLayout = c.text_layout; c.text_layout = 'clean_no_text'; }
+        renderClips();
+      });
+      layout.addEventListener('change', () => {
+        if (c.text_layout !== 'clean_no_text') c._prevLayout = c.text_layout;
+        c.text_layout = layout.value;
+        if (layout.value !== 'clean_no_text') c._prevLayout = layout.value;
+        renderClips();
+      });
+
+      const fields = el('div', { class: 'clip-fields' }, [
+        field('Estancia', room),
+        field('Diseño del texto', layout),
+        field(hook ? 'Título (el hook se edita arriba)' : 'Título', caption, titleWarn),
+        field('Subtítulo', subtitle),
+      ]);
+      const body = el('div', {}, [
+        head,
+        times,
+        el('label', { class: 'check', style: 'margin-top:8px' }, [toggle, ' Mostrar texto en este plano']),
+        fields,
+      ]);
+      const img = el('img', { src: thumbUrl(c), alt: `Miniatura del plano ${i + 1}`, loading: 'lazy' });
+      const actions = el('div', { class: 'clip-actions' }, [
+        el('button', { class: 'mini', type: 'button', text: '↑ Subir', disabled: i === 0, onclick: () => move(i, -1) }),
+        el('button', { class: 'mini', type: 'button', text: '↓ Bajar', disabled: i === ed.clips.length - 1, onclick: () => move(i, 1) }),
+        el('button', {
+          class: 'mini danger', type: 'button', text: '✕ Eliminar', disabled: ed.clips.length <= 1,
+          onclick: () => { ed.clips.splice(i, 1); renderClips(); },
+        }),
+      ]);
+      return el('div', { class: hook ? 'clip-row hook' : 'clip-row' }, [img, body, actions]);
+    }
+
+    function renderClips() {
+      $('edClips').replaceChildren(...ed.clips.map(clipRow));
+      $('addClip').disabled = ed.clips.length >= ed.review.limits.maxClips;
+      updateTotal();
+    }
+
+    function edError(message) {
+      $('edAlert').textContent = message;
+      $('edAlert').classList.add('show');
+    }
+
+    $('addClip').addEventListener('click', () => {
+      $('edAlert').classList.remove('show');
+      const num = (id) => Number($(id).value.replace(',', '.'));
+      const start = r1(num('addStart'));
+      const end = r1(num('addEnd'));
+      const { minClipSec } = ed.review.limits;
+      const dur = ed.review.sourceDuration;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || $('addStart').value === '' || $('addEnd').value === '')
+        return edError('Indica el inicio y el fin del clip en segundos.');
+      if (start < 0 || end > dur) return edError(`El clip debe estar dentro del vídeo (0–${dur.toFixed(1)} s).`);
+      if (end - start < minClipSec) return edError(`El clip debe durar al menos ${minClipSec} s.`);
+      const title = $('addTitle').value.trim();
+      const layout = title ? 'lower_third_left' : 'clean_no_text';
+      ed.clips.push({
+        start_sec: start, end_sec: end, room: $('addRoom').value.trim(), room_type: '', caption: title, subtitle_detail: '',
+        text_layout: layout, _prevLayout: 'lower_third_left', transition_in: '', text_animation: '', importance: 'standard', block: '',
+      });
+      ['addStart', 'addEnd', 'addRoom', 'addTitle'].forEach((id) => { $(id).value = ''; });
+      renderClips();
+    });
+
+    $('edRender').addEventListener('click', () => {
+      $('edAlert').classList.remove('show');
+      const { maxTotalSec } = ed.review.limits;
+      if (totalSec() > maxTotalSec) return edError(`El reel dura ${fmtSec(totalSec())}: el máximo es ${maxTotalSec} s. Acorta o elimina algún plano.`);
+      if (authRequired && !accessKey) return edError('Introduce la clave de acceso del servidor.');
+      const clips = ed.clips.map(({ _prevLayout, ...c }) => c);
+      const logoChoice = $('edLogo').value === 'upload' && $('edLogoFile').files[0] ? 'upload' : $('edLogo').value === 'upload' ? 'brand' : $('edLogo').value;
+      const payload = {
+        jobId: ed.jobId,
+        plan: {
+          hook_title: $('edHook').value,
+          clips,
+          end_card: { headline: $('endHeadline').value, details_line: $('endDetails').value, cta: $('endCta').value },
+        },
+        options: {
+          visualStyle: $('edStyle').value,
+          musicId: $('edMusic').value,
+          showPrice: $('endShowPrice').checked,
+          showLocation: $('endShowLocation').checked,
+          showArea: $('endShowArea').checked,
+          showCta: $('endShowCta').checked,
+          accentColor: $('edAccent').value,
+          logo: logoChoice,
+          watermark: $('edWatermark').checked,
+        },
+      };
+      const data = new FormData();
+      data.append('payload', JSON.stringify(payload));
+      if (logoChoice === 'upload') data.append('logo', $('edLogoFile').files[0]);
+      $('edAudio').pause();
+      setBusy(true);
+      fetch('/api/render', { method: 'POST', headers: authHeader(), body: data })
+        .then(async (res) => {
+          const body = await res.json().catch(() => null);
+          if (res.status !== 202) {
+            setBusy(false);
+            const err = body?.error;
+            return edError(err ? [err.message, ...(err.details || []).slice(1)].join(' · ') : `Error del servidor (${res.status}).`);
+          }
+          $('result').classList.remove('show');
+          $('placeholder').style.display = '';
+          $('progressWrap').classList.add('show');
+          $('progressWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+          startPolling(ed.jobId);
+        })
+        .catch(() => { setBusy(false); edError('No se pudo conectar con el servidor.'); });
+    });
+
 
     function renderResult(job) {
       const s = job.summary;
