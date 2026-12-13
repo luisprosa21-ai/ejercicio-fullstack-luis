@@ -70,13 +70,16 @@ function limitSubtitle(s: string, n: number): string {
 const splitParts = (s: string) => s.split('·').map((x) => x.trim()).filter(Boolean);
 
 /**
- * Copy de portal: estancia + descriptor de anuncio ("Cocina americana totalmente equipada",
- * "Dormitorio principal con armarios", "Baño completo recién reformado", "Salón luminoso con chimenea").
+ * Copy de portal: solo los clichés de anuncio reales ("totalmente equipada", "recién reformado",
+ * "con armarios", "baño completo", "en suite"). Un título descriptivo como "Cocina abierta con barra"
+ * o "Salón con chimenea" no es copy de portal.
  */
 const PORTAL_PATTERNS = [
   /\b(totalmente|completamente)\s+(equipad|amueblad|reformad)/,
   /\brecien\s+reformad/,
-  /^(amplia?o?\s+)?(cocina|bano|aseo|dormitorio|habitacion|salon|comedor|salon-comedor)\b.*\b(con|americana|completo|completa|principal|luminoso|luminosa|amplio|amplia|equipad\w*|reformad\w*|exterior|independiente|en suite)\b/,
+  /\bcon\s+armarios?\b/,
+  /\b(bano|aseo)\s+complet[oa]\b/,
+  /\ben[\s-]suite\b/,
 ];
 
 export function isPortalCopy(s: string): boolean {
@@ -107,6 +110,10 @@ export interface CopyContext {
   price: number | null;
   /** Elementos del value_inventory (lo que realmente se ve). */
   visible: string[];
+  /** Lo que la IA marca como visible (visual_highlights): también cuenta como visto. */
+  highlights?: string[];
+  /** Estancias de los planos ("jardín", "garaje"...): si hay un plano de ese sitio, se ve. */
+  rooms?: string[];
 }
 
 export function sanitizeCopy<C extends CopyClip>(
@@ -114,7 +121,8 @@ export function sanitizeCopy<C extends CopyClip>(
   ctx: CopyContext,
 ): { hook_title: string; clips: C[]; warnings: string[] } {
   const warnings: string[] = [];
-  const visible = fold(ctx.visible.join(' | '));
+  // Visible = inventario + lo que la IA marca como visible + estancias de los planos.
+  const visible = fold([...ctx.visible, ...(ctx.highlights ?? []), ...(ctx.rooms ?? [])].join(' | '));
   const dropPrice = (s: string, where: string) => {
     if (!s || !mentionsPrice(s, ctx.price)) return s;
     warnings.push(`precio fuera de la end card (${where}): "${s}"`);

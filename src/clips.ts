@@ -12,6 +12,7 @@ import {
   isMinorRoom,
   roomKey,
   roomTypeOf,
+  heroServiceException,
   serviceAreaOf,
 } from './rooms';
 
@@ -38,8 +39,13 @@ export const MERGE = { maxGapSec: 1.2, maxSpanSec: 7.0 };
 export const TOTAL_DURATION = { min: 16, max: 38 };
 /** Separación mínima en el vídeo original entre dos clips seguidos de la misma estancia (anti-jump-cut). */
 export const JUMP_CUT_MIN_GAP_SEC = 3;
-/** Máximo acumulado en una misma estancia en clips consecutivos (120 fotogramas a 30 fps). */
-export const SAME_ROOM_MAX_SEC = 4.0;
+/** Máximo acumulado en una misma estancia en clips consecutivos (165 fotogramas a 30 fps). */
+export const SAME_ROOM_MAX_SEC = 5.5;
+/**
+ * La anti-monotonía solo se aplica a clips consecutivos de la misma estancia que están cerca en el vídeo
+ * original (el mismo recorrido). Dos ángulos separados más de 8 s se ven como planos distintos.
+ */
+export const SAME_ROOM_NEAR_SEC = 8;
 /** Recorte del final de un clip que acaba en un giro brusco de cámara hacia puerta o pared. */
 export const TURN_TRIM_SEC = 0.4;
 export const MAX_OVERLAP_SEC = 0.3;
@@ -290,9 +296,10 @@ export function sanitizeClips<T extends ClipLike>(input: T[], duration: number, 
     if (importanceOf(c) === 'standard' && !protectedTimes.some((t) => covers(c, t))) accepted.splice(i, 1);
   }
 
-  // 3b) Anti-monotonía: como mucho 4 s (120 fotogramas) seguidos en la misma estancia. Se acortan los
-  //     clips del tramo (sin bajar del mínimo del estilo) y, si no basta, se descartan los que no protegen
-  //     un atractivo del inventario.
+  // 3b) Anti-monotonía: como mucho 5,5 s (165 fotogramas) seguidos en la misma estancia cuando los clips
+  //     están a menos de 8 s en el vídeo original. Se acortan los clips del tramo (sin bajar del mínimo del
+  //     estilo) y, si no basta, se descartan los que no protegen un atractivo del inventario. El salón-comedor
+  //     queda fuera: lo limita el 30 % del metraje (3c).
   limitSameRoom(accepted, limits?.min ?? MIN_CLIP_SEC, protectedTimes);
 
   // 3c) El salón-comedor no supera el 30 % del metraje: se acortan sus clips y, si no basta, se
@@ -449,8 +456,10 @@ function limitMainRoomShare(clips: ClipLike[], floor: number, protectedTimes: nu
 function limitSameRoom(clips: ClipLike[], floor: number, protectedTimes: number[]): void {
   for (let i = 1; i < clips.length; ) {
     const room = roomKey(clips[i].room);
+    // El salón-comedor no entra: ya lo limita limitMainRoomShare (30 % del metraje).
+    const applies = room && room !== 'salon-comedor' && roomTypeOf(clips[i]) !== 'living';
     let j = i;
-    while (room && j + 1 < clips.length && roomKey(clips[j + 1].room) === room) j++;
+    while (applies && j + 1 < clips.length && roomKey(clips[j + 1].room) === room && distance(clips[j], clips[j + 1]) < SAME_ROOM_NEAR_SEC) j++;
     if (j > i) {
       const run = () => clips.slice(i, j + 1).reduce((s, c) => s + len(c), 0);
       for (let k = j; k >= i && run() > SAME_ROOM_MAX_SEC + 0.01; k--) {
@@ -520,19 +529,24 @@ export function frameTimestamps(duration: number, intervalSec = 1.5, maxFrames =
  * QUALITY GATE determinista (se aplica al normalizar el plan, donde se conoce la nota del cliente):
  * descarta los clips cuya estancia es una zona de servicio o de transición (rellano, portal, galería,
  * lavadero, pasillo, cuarto técnico, garaje, trastero...) y quita esas zonas del inventario para que
- * el validador no las rescate. Solo se conservan si la nota las pide expresamente.
+ * el validador no las rescate. Se conservan si la nota las pide expresamente o, en el caso de una
+ * galería acristalada o un patio interior, si la IA los marca como "hero".
  */
-export function rejectServiceAreas<C extends { room?: string }, I extends { item: string }>(
+export function rejectServiceAreas<C extends { room?: string; importance?: string }, I extends { item: string; hero?: boolean }>(
   clips: C[],
   inventory: I[],
   briefing?: string,
 ): { clips: C[]; inventory: I[]; rejected: string[] } {
   const rejected: string[] = [];
-  const keep = (text: string | undefined) => {
+  const keep = (text: string | undefined, hero: boolean) => {
     const area = serviceAreaOf(text);
-    if (!area || briefingAllows(text, briefing)) return true;
+    if (!area || briefingAllows(text, briefing) || heroServiceException(text, hero)) return true;
     rejected.push(text ?? area);
     return false;
   };
-  return { clips: clips.filter((c) => keep(c.room)), inventory: inventory.filter((v) => keep(v.item)), rejected };
+  return {
+    clips: clips.filter((c) => keep(c.room, c.importance === 'hero')),
+    inventory: inventory.filter((v) => keep(v.item, v.hero === true)),
+    rejected,
+  };
 }

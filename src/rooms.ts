@@ -33,14 +33,16 @@ export function roomKind(room: string | undefined): RoomKind {
 }
 
 /**
- * Estancia de menor peso para el ritmo: las secundarias (baño, aseo, vestidor, despacho/escritorio) y
- * cualquier dormitorio que no sea el principal. En warm y urban sus clips duran como mucho 2.5 s.
+ * Estancia de menor peso para el ritmo, SOLO la lista del prompt: baño o aseo, dormitorio que no sea el
+ * principal, vestidor y despacho/escritorio. En warm y urban sus clips duran como mucho 2.5 s. Las demás
+ * estancias "other" (bodega, sala de billar, gimnasio, cine...) son extras singulares y conservan la
+ * duración del estilo.
  */
 export function isMinorRoom(room: string | undefined, roomType?: string): boolean {
   if (roomType === 'bathroom') return true;
   const n = normalizeRoom(room);
-  if (!n) return roomType === 'other';
-  return SECONDARY_ROOM.test(n) || (BEDROOM.test(n) && !MAIN_BEDROOM.test(n)) || (roomType === 'other' && !EXTERIOR.test(n));
+  if (!n) return false;
+  return SECONDARY_ROOM.test(n) || ((BEDROOM.test(n) || roomType === 'bedroom') && !MAIN_BEDROOM.test(n));
 }
 
 /** Tipo de estancia que devuelve la IA en cada clip ("room_type"). */
@@ -94,6 +96,16 @@ const SERVICE_AREAS: { area: string; re: RegExp }[] = [
   { area: 'pasillo', re: /\b(pasillo|distribuidor|zona de paso)\b/ },
   { area: 'tecnico', re: /\b(cuarto tecnico|sala de maquinas|caldera|cuadro electrico|contador|garaje|parking|plaza de garaje|trastero)\b/ },
 ];
+
+/**
+ * Zonas que, aunque estén en la lista de servicio, pueden tener valor comercial (galería acristalada,
+ * patio interior ajardinado): se conservan cuando la IA las marca como "hero".
+ */
+const HERO_EXCEPTIONS = /\b(galeria acristalada|patio interior)\b/;
+
+export function heroServiceException(text: string | undefined, hero: boolean): boolean {
+  return hero && HERO_EXCEPTIONS.test(normalizeRoom(text));
+}
 
 /** Zona de servicio a la que corresponde un texto, o null. */
 export function serviceAreaOf(text: string | undefined): string | null {

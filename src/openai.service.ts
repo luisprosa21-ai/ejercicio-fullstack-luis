@@ -569,7 +569,12 @@ export function normalizePlan(raw: unknown, options: { briefing?: string } = {})
   const valueInventory = gate.inventory;
   const copy = sanitizeCopy(
     { hook_title: fixCaption(text(r.hook_title, 80), 'hook') || fallbackHeadline || 'Descubre este inmueble', clips: art.clips },
-    { price: property.price, visible: valueInventory.map((v: { item: string }) => v.item) },
+    {
+      price: property.price,
+      visible: valueInventory.map((v: { item: string }) => v.item),
+      highlights: (Array.isArray(r.visual_highlights) ? r.visual_highlights : []).map((h: unknown) => text(h, 60)),
+      rooms: art.clips.map((c) => c.room ?? ''),
+    },
   );
   const selectedMusicId = typeof r.selected_music_id === 'string' && MUSIC_IDS.includes(r.selected_music_id) ? r.selected_music_id : '';
   const closing = sanitizeEndCard(
