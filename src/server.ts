@@ -1,6 +1,6 @@
 // Debe ir primero: carga .env antes de que los servicios lean sus variables (RENDER_ENGINE, etc.).
 import { envFileStatus, onEnvReload } from './env';
-import { MUSIC_CATALOG, isTrackAvailable, tracksForStyle, uncataloguedTracks } from './config/musicCatalog';
+import { MUSIC_CATALOG, NO_MUSIC_ID, availableTrackFile, isTrackAvailable, tracksForStyle, uncataloguedTracks } from './config/musicCatalog';
 import { RunRecorder, probeMedia, runLogEnabled, runsDir } from './runlog';
 import {
   authEnabled,
@@ -15,6 +15,8 @@ import {
 } from './security';
 import { sanitizeNote, suspiciousPhrases } from './note';
 import { auditReel, type AuditResult } from './audit';
+import { normalizeLoudness, type LoudnessResult } from './loudness';
+import { buildReview, frameAt, logoExtension, validateRenderRequest, type ReviewPayload } from './review';
 import { RenderTimeoutError } from './remotion.service';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
@@ -24,7 +26,7 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
-import { probeVideo, extractFrames, renderReel, checkFfmpeg, ASSETS_DIR } from './video.service';
+import { probeVideo, extractFrames, renderReel, checkFfmpeg, ASSETS_DIR, type VideoInfo } from './video.service';
 import { effectiveConcurrency, renderReelWithRemotion, renderTimeoutMs, resolveEngine, type RenderEngine } from './remotion.service';
 import { isVisualStyle, type VisualStyleId } from './styles';
 import type { CoverageReport } from './clips';
@@ -55,7 +57,7 @@ const DEMO_ENABLED = process.env.DEMO_MODE?.trim() !== 'false';
 const ALLOWED_EXT = new Set(['.mp4', '.mov', '.webm']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type JobStatus = 'queued' | 'processing' | 'done' | 'error';
+type JobStatus = 'queued' | 'processing' | 'review' | 'done' | 'error';
 
 interface JobSummary {
   property: PropertyData;
@@ -83,6 +85,10 @@ interface JobSummary {
   warnings: string[];
   /** Auditoría del MP4 final (negro, congelados, sonoridad). */
   audit: AuditResult;
+  /** Normalización de sonoridad aplicada al MP4 final (−14 LUFS, pico ≤ −1 dBTP). */
+  loudness: LoudnessResult;
+  /** auto: reglas editoriales automáticas (/api/process); manual: plan revisado en el editor (/api/render). */
+  edit_mode: 'auto' | 'manual';
   ai: { provider: 'gemini' | 'openai' | 'demo'; model: string | null; thinking_level?: string | null };
   brand: { agencyName: string; primaryColor: string; showPrice: boolean; ctaText: string | null; logo: boolean; source: string };
 }
@@ -99,6 +105,27 @@ interface Job {
   outputPath: string | null;
   /** Registro de la ejecución en runs/ (fase 0); también cuando el trabajo falla. */
   runId?: string | null;
+  /** Estado del análisis para renderizar después (editor en dos pasos). Nunca contiene la key BYOK. */
+  state?: PipelineState;
+  /** Contenido de la pantalla de revisión (status "review"). */
+  review?: ReviewPayload;
+  /** Última actividad: los trabajos en revisión caducan por inactividad, no por antigüedad. */
+  touchedAt?: number;
+}
+
+/** Lo que el render necesita del análisis: sin AI ni key; permite renderizar una o varias veces. */
+interface PipelineState {
+  rec: RunRecorder;
+  /** Avisos del análisis (nota sospechosa, cifras corregidas...): base de los avisos de cada render. */
+  analysisWarnings: string[];
+  info: VideoInfo;
+  plan: ReelPlan;
+  usage: TokenUsage;
+  ai: JobSummary['ai'];
+  brand: BrandConfig;
+  forcedStyle: VisualStyleId | null;
+  videoPath: string;
+  renders: number;
 }
 
 // Intencionadamente NO hay campo apiKey: la key solo existe en el closure del pipeline (BYOK).
@@ -154,6 +181,7 @@ async function runPipeline(
   videoPath: string,
   brand: BrandConfig,
   forcedStyle: VisualStyleId | null,
+  mode: 'auto' | 'review' = 'auto',
 ): Promise<void> {
   const job = jobs.get(jobId);
   if (!job) return;
@@ -226,6 +254,57 @@ async function runPipeline(
     if (trace?.request) rec.set('ai_request', trace.request);
     if (trace) await rec.writeText('plan.raw.json', trace.raw_text);
     await rec.writeJson('plan.json', plan);
+    rec.set('edit_mode', mode === 'review' ? 'review' : 'auto');
+    const state: PipelineState = { rec, analysisWarnings: [...warnings], info, plan, usage, ai, brand, forcedStyle, videoPath, renders: 0 };
+    job.state = state;
+    if (mode === 'review') {
+      // Editor en dos pasos: el render espera a que una persona revise el plan (/api/render).
+      updateJob(jobId, { progress: 50, step: 'Generando miniaturas' });
+      const review = await buildReview(jobId, plan, videoPath, info.duration, path.join(job.dir, 'thumbs'), brand, warnings);
+      await rec.writeJson('plan.review.json', review.plan);
+      rec.mark('review');
+      await rec.finish('review', { warnings });
+      updateJob(jobId, { status: 'review', progress: 50, step: 'Listo para revisar', review, touchedAt: Date.now() });
+      return;
+    }
+    await renderStage(jobId, state, false);
+  } catch (err) {
+    await failJob(jobId, rec, warnings, err);
+  }
+}
+
+async function failJob(jobId: string, rec: RunRecorder, warnings: string[], err: unknown): Promise<void> {
+  const error =
+    err instanceof AppError
+      ? { code: err.code, message: err.message }
+      : { code: 'PROCESSING_ERROR', message: 'No se pudo procesar el vídeo. Comprueba que el archivo no esté dañado.' };
+  // Solo registramos el código y el detalle técnico de FFmpeg, nunca el objeto de error de OpenAI (BYOK).
+  console.error(`[job ${jobId}] error ${error.code}`, err instanceof AppError ? '' : (err as Error).message);
+  updateJob(jobId, { status: 'error', step: 'Error', error });
+  await rec.finish('error', { error, warnings });
+}
+
+/**
+ * Render, normalización de audio, auditoría y registro. La usan /api/process (plan automático, manual =
+ * false) y /api/render (plan editado por una persona, manual = true).
+ */
+async function renderStage(
+  jobId: string,
+  state: PipelineState,
+  manual: boolean,
+  beforeRender?: (rec: RunRecorder) => Promise<void>,
+): Promise<void> {
+  const job = jobs.get(jobId);
+  if (!job) return;
+  // Cada render repetido desde el editor deja su propio registro en runs/.
+  const rec = state.renders > 0 ? await state.rec.fork(jobId) : state.rec;
+  state.renders++;
+  if (beforeRender) await beforeRender(rec);
+  job.runId = rec.dir ? rec.id : null;
+  const warnings = [...state.analysisWarnings];
+  const { info, plan, usage, ai, brand, forcedStyle, videoPath } = state;
+  rec.set('edit_mode', manual ? 'manual' : 'auto');
+  try {
     rec.mark('render');
 
     const { engine: wanted, warning } = resolveEngine();
@@ -238,6 +317,7 @@ async function runPipeline(
       return renderReel(videoPath, plan, job.dir, {
         info,
         brand,
+        manual,
         onProgress: (done, total) => {
           updateJob(jobId, {
             progress: 50 + Math.round((done / total) * 42),
@@ -255,6 +335,7 @@ async function runPipeline(
           brand,
           port: PORT,
           info,
+          manual,
           onProgress: (fraction, step) => updateJob(jobId, { progress: 50 + Math.round(fraction * 45), step }),
         });
       } catch (err) {
@@ -277,9 +358,24 @@ async function runPipeline(
     const { outputPath: _out, ...renderData } = result;
     await rec.writeJson('render.json', { engine, engine_warning: engineWarning, ...renderData });
 
+    // Sonoridad estándar de Reels/TikTok (−14 LUFS, pico ≤ −1 dBTP): solo se reprocesa el audio.
+    updateJob(jobId, { progress: 96, step: 'Normalizando el audio' });
+    const loudness = await normalizeLoudness(result.outputPath);
+    rec.addTimings('loudness', { total: loudness.duration_ms });
+    rec.set('loudness', loudness);
+    if (!loudness.applied && loudness.reason?.startsWith('fallo')) {
+      warnings.push(`No se pudo normalizar el audio (${loudness.reason}); se entrega con el volumen original.`);
+    }
+
     // Auditoría del MP4 final (negro, congelados, sonoridad): solo avisa, nunca bloquea la entrega.
     updateJob(jobId, { progress: 97, step: 'Revisando el vídeo final' });
-    const audit: AuditResult = await auditReel(result.outputPath, { duration: result.duration, endCardSec: 3, hasAudio: result.hasMusic });
+    const audit: AuditResult = await auditReel(result.outputPath, {
+      duration: result.duration,
+      endCardSec: 3,
+      hasAudio: result.hasMusic,
+      // "Sin música" elegido en el editor no es un problema que avisar.
+      silentByChoice: plan.selected_music_id === NO_MUSIC_ID,
+    });
     rec.addTimings('audit', { total: audit.duration_ms });
     rec.set('audit', audit);
     if (plan.warnings?.length) warnings.push(...plan.warnings);
@@ -315,6 +411,8 @@ async function runPipeline(
         usage,
         warnings,
         audit,
+        loudness,
+        edit_mode: manual ? 'manual' : 'auto',
         run_id: rec.dir ? rec.id : null,
         brand: {
           agencyName: brand.agencyName,
@@ -339,14 +437,7 @@ async function runPipeline(
     });
     if (rec.dir) console.log(`[job ${jobId}] registro: ${rec.dir}`);
   } catch (err) {
-    const error =
-      err instanceof AppError
-        ? { code: err.code, message: err.message }
-        : { code: 'PROCESSING_ERROR', message: 'No se pudo procesar el vídeo. Comprueba que el archivo no esté dañado.' };
-    // Solo registramos el código y el detalle técnico de FFmpeg, nunca el objeto de error de OpenAI (BYOK).
-    console.error(`[job ${jobId}] error ${error.code}`, err instanceof AppError ? '' : (err as Error).message);
-    updateJob(jobId, { status: 'error', step: 'Error', error });
-    await rec.finish('error', { error, warnings });
+    await failJob(jobId, rec, warnings, err);
   }
 }
 
@@ -371,7 +462,7 @@ renderAssets.use((req, res, next) => {
 renderAssets.get('/job/:jobId/:file', (req, res) => {
   const { jobId, file } = req.params;
   const full = path.join(TMP_ROOT, jobId, file);
-  if (!UUID_RE.test(jobId) || !/^(rclip_\d+\.mp4|endcard_bg\.jpg)$/.test(file) || !existsSync(full)) {
+  if (!UUID_RE.test(jobId) || !/^(rclip_\d+\.mp4|endcard_bg\.jpg|logo\.(png|jpg|webp))$/.test(file) || !existsSync(full)) {
     res.status(404).end();
     return;
   }
@@ -420,12 +511,11 @@ app.post('/api/check-key', rateLimit('check-key', checkKeyLimits), requireApiKey
   }
 });
 
-app.post(
-  '/api/process',
-  // Antes de aceptar la subida (hasta 250 MB): límite por IP, clave de acceso y tope de la cola.
+/** Cadena de la subida: límite por IP, clave de acceso y tope de la cola, antes de aceptar hasta 250 MB. */
+const uploadGuards = [
   rateLimit('process', processLimits),
   requireApiKey,
-  (_req, res, next) => {
+  (_req: Request, res: Response, next: NextFunction) => {
     const active = [...jobs.values()].filter((j) => j.status === 'queued' || j.status === 'processing').length;
     if (active >= maxQueuedJobs()) {
       res.status(503).json({ error: { code: 'QUEUE_FULL', message: `Hay ${active} vídeos en proceso o en cola. Inténtalo en unos minutos.` } });
@@ -433,12 +523,19 @@ app.post(
     }
     next();
   },
-  (req, _res, next) => {
+  (req: Request, _res: Response, next: NextFunction) => {
     req.jobId = randomUUID();
     next();
   },
   upload.single('video'),
-  async (req: Request, res: Response) => {
+];
+
+/**
+ * /api/process (un paso: análisis + render) y /api/analyze (editor en dos pasos: el trabajo se queda en
+ * "review" con el plan saneado, miniaturas, estilos y músicas; luego /api/render).
+ */
+function acceptUpload(mode: 'auto' | 'review') {
+  return async (req: Request, res: Response) => {
     const jobId = req.jobId!;
     const dir = path.join(TMP_ROOT, jobId);
     const fail = async (status: number, code: string, message: string) => {
@@ -482,9 +579,143 @@ app.post(
     const brand = loadBrandConfig();
     for (const warning of brand.warnings) console.warn(`[brand] ${warning}`);
     const analysis: AnalysisMode = demo ? { kind: 'demo' } : useGemini ? { kind: 'gemini' } : { kind: 'openai', apiKey: apiKey! };
-    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, analysis, propertyInfo, req.file!.path, brand, forcedStyle));
+    pipelineQueue = pipelineQueue.then(() => runPipeline(jobId, analysis, propertyInfo, req.file!.path, brand, forcedStyle, mode));
+  };
+}
+
+app.post('/api/process', ...uploadGuards, acceptUpload('auto'));
+app.post('/api/analyze', ...uploadGuards, acceptUpload('review'));
+
+/** Trabajo del editor: existe, tiene análisis y no se está renderizando. */
+function reviewJob(jobId: string): Job | null {
+  const job = UUID_RE.test(jobId) ? jobs.get(jobId) : undefined;
+  if (!job || !job.review || !job.state) return null;
+  job.touchedAt = Date.now();
+  return job;
+}
+
+const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+const renderUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: LOGO_MAX_BYTES, files: 1, fields: 4, fieldSize: 256 * 1024 } });
+
+app.post(
+  '/api/render',
+  rateLimit('render', processLimits),
+  requireApiKey,
+  (req: Request, res: Response, next: NextFunction) => {
+    renderUpload.single('logo')(req, res, (err: unknown) => {
+      if (!err) return next();
+      const message =
+        err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE' ? 'El logo no puede superar 2 MB.' : 'Petición de render no válida.';
+      res.status(400).json({ error: { code: 'INVALID_RENDER_REQUEST', message } });
+    });
+  },
+  async (req: Request, res: Response) => {
+    let body: unknown;
+    try {
+      body = JSON.parse(String(req.body?.payload ?? ''));
+    } catch {
+      res.status(400).json({ error: { code: 'INVALID_RENDER_REQUEST', message: 'El plan editado no es JSON válido.' } });
+      return;
+    }
+    const jobId = String((body as { jobId?: unknown })?.jobId ?? '');
+    const job = reviewJob(jobId);
+    if (!job) {
+      res.status(404).json({ error: { code: 'JOB_NOT_FOUND', message: 'El análisis no existe o ha caducado: vuelve a subir el vídeo.' } });
+      return;
+    }
+    if (job.status === 'queued' || job.status === 'processing') {
+      res.status(409).json({ error: { code: 'JOB_BUSY', message: 'Este vídeo ya se está renderizando.' } });
+      return;
+    }
+    const active = [...jobs.values()].filter((j) => j.status === 'queued' || j.status === 'processing').length;
+    if (active >= maxQueuedJobs()) {
+      res.status(503).json({ error: { code: 'QUEUE_FULL', message: `Hay ${active} vídeos en proceso o en cola. Inténtalo en unos minutos.` } });
+      return;
+    }
+    const state = job.state!;
+
+    // Logo subido: se reconoce por su firma (PNG/JPEG/WebP), se guarda en la carpeta del trabajo.
+    let uploadedLogo: string | null = null;
+    if (req.file) {
+      const ext = logoExtension(req.file.buffer);
+      if (!ext) {
+        res.status(400).json({ error: { code: 'INVALID_LOGO', message: 'El logo debe ser una imagen PNG, JPG o WebP.' } });
+        return;
+      }
+      for (const old of ['.png', '.jpg', '.webp']) await fs.rm(path.join(job.dir, `logo${old}`), { force: true });
+      uploadedLogo = path.join(job.dir, `logo${ext}`);
+      await fs.writeFile(uploadedLogo, req.file.buffer);
+    } else {
+      const previous = ['.png', '.jpg', '.webp'].map((e) => path.join(job.dir, `logo${e}`)).find((f) => existsSync(f));
+      uploadedLogo = previous ?? null;
+    }
+
+    const request = validateRenderRequest(body, state.plan, state.info.duration, state.brand, uploadedLogo);
+    if (request.errors.length) {
+      res.status(400).json({ error: { code: 'INVALID_PLAN', message: request.errors[0], details: request.errors.slice(0, 10) } });
+      return;
+    }
+
+    updateJob(jobId, { status: 'queued', progress: 50, step: 'En cola para renderizar', videoUrl: null, summary: null, error: null, outputPath: null });
+    res.status(202).json({ jobId });
+
+    const renderState: PipelineState = { ...state, plan: request.plan, brand: request.brand };
+    pipelineQueue = pipelineQueue.then(async () => {
+      const rec = state.renders > 0 ? null : state.rec;
+      // El registro del primer render es el del análisis; los siguientes se bifurcan en renderStage.
+      if (rec) {
+        await rec.writeJson('plan.edited.json', request.plan);
+        rec.set('editor', request.options);
+      }
+      updateJob(jobId, { status: 'processing' });
+      await renderStage(jobId, renderState, true, async (r) => {
+        if (!rec) {
+          await r.writeJson('plan.edited.json', request.plan);
+          r.set('editor', request.options);
+        }
+      });
+      state.renders = renderState.renders;
+    });
   },
 );
+
+/** Miniatura de un instante del bruto (editor): ?t= en segundos, cuantizado a 0,1 s y en caché. */
+app.get('/api/frame/:jobId', async (req, res) => {
+  const job = reviewJob(req.params.jobId);
+  const t = Number(req.query.t);
+  if (!job || !Number.isFinite(t)) {
+    res.status(404).end();
+    return;
+  }
+  try {
+    const file = await frameAt(job.state!.videoPath, path.join(job.dir, 'thumbs'), t, job.state!.info.duration);
+    res.set('Cache-Control', 'private, max-age=3600');
+    res.sendFile(file);
+  } catch {
+    res.status(404).end();
+  }
+});
+
+/** Preescucha de las pistas disponibles (solo para trabajos del editor). */
+app.get('/api/music/:jobId/:trackId', (req, res) => {
+  const file = reviewJob(req.params.jobId) ? availableTrackFile(req.params.trackId) : null;
+  if (!file) {
+    res.status(404).end();
+    return;
+  }
+  res.sendFile(file);
+});
+
+/** Logo de brand.json, para la vista previa de la tarjeta final en el editor. */
+app.get('/api/brand-logo/:jobId', (req, res) => {
+  const job = reviewJob(req.params.jobId);
+  const logo = job?.state?.brand.logoPath;
+  if (!logo || !existsSync(logo)) {
+    res.status(404).end();
+    return;
+  }
+  res.sendFile(logo);
+});
 
 app.get('/api/status/:jobId', (req, res) => {
   const job = jobs.get(req.params.jobId);
@@ -493,7 +724,9 @@ app.get('/api/status/:jobId', (req, res) => {
     return;
   }
   const { status, progress, step, videoUrl, summary, error, runId } = job;
-  res.json({ status, progress, step, videoUrl, summary, error, run_id: runId ?? null });
+  // En "review" se devuelve además todo lo que necesita la pantalla de edición.
+  const review = status === 'review' ? job.review : undefined;
+  res.json({ status, progress, step, videoUrl, summary, error, run_id: runId ?? null, ...(review ? { review } : {}) });
 });
 
 app.get('/api/video/:jobId', (req, res) => {
@@ -522,15 +755,17 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
 async function cleanupOldJobs(): Promise<void> {
   const now = Date.now();
+  // Los trabajos del editor caducan por inactividad (touchedAt), no por antigüedad: revisar lleva su tiempo.
+  const lastUse = (job: Job) => Math.max(job.createdAt, job.touchedAt ?? 0);
   for (const [id, job] of jobs) {
-    if (now - job.createdAt > JOB_TTL_MS && job.status !== 'processing' && job.status !== 'queued') jobs.delete(id);
+    if (now - lastUse(job) > JOB_TTL_MS && job.status !== 'processing' && job.status !== 'queued') jobs.delete(id);
   }
   const entries = await fs.readdir(TMP_ROOT, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     // Solo carpetas con nombre UUID: /tmp es compartido y no debemos tocar nada ajeno.
     if (!entry.isDirectory() || !UUID_RE.test(entry.name)) continue;
     const job = jobs.get(entry.name);
-    if (job && (job.status === 'processing' || job.status === 'queued')) continue;
+    if (job && (job.status === 'processing' || job.status === 'queued' || now - lastUse(job) <= JOB_TTL_MS)) continue;
     const dir = path.join(TMP_ROOT, entry.name);
     const stat = await fs.stat(dir).catch(() => null);
     if (stat && now - stat.mtimeMs > JOB_TTL_MS) await fs.rm(dir, { recursive: true, force: true });

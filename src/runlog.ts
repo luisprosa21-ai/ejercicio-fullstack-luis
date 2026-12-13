@@ -176,6 +176,27 @@ export class RunRecorder {
     this.dir = runLogEnabled() ? path.join(runsDir(), this.id) : null;
   }
 
+  /**
+   * Registro nuevo para un render repetido desde el editor: hereda los datos del análisis (petición a la
+   * IA, entrada...) y copia sus planos, pero mide solo el nuevo render. parent_run enlaza con el original.
+   */
+  async fork(jobId: string): Promise<RunRecorder> {
+    const child = new RunRecorder(jobId);
+    Object.assign(child.data, this.data, { parent_run: this.id });
+    delete child.data.output;
+    delete child.data.audit;
+    delete child.data.loudness;
+    if (this.dir && child.dir) {
+      await child.safe(async () => {
+        await fs.mkdir(child.dir!, { recursive: true });
+        for (const name of ['plan.raw.json', 'plan.json', 'plan.review.json']) {
+          await fs.copyFile(path.join(this.dir!, name), path.join(child.dir!, name)).catch(() => undefined);
+        }
+      });
+    }
+    return child;
+  }
+
   /** Marca el inicio de una fase; su duración se calcula al llegar la siguiente marca o al cerrar. */
   mark(phase: string): void {
     this.marks.push({ phase, at_ms: Date.now() - this.started });
@@ -226,12 +247,13 @@ export class RunRecorder {
   }
 
   /** run.json: resumen comparable entre ejecuciones. Se llama al terminar, con éxito o con error. */
-  async finish(status: 'done' | 'error', extra: Record<string, unknown> = {}): Promise<void> {
+  async finish(status: 'done' | 'error' | 'review', extra: Record<string, unknown> = {}): Promise<void> {
     if (!this.dir) return;
-    this.mark('end');
+    // 'review' es un registro provisional (análisis listo, esperando al editor): no cierra las fases.
+    const marks = [...this.marks, { phase: 'end', at_ms: Date.now() - this.started }];
     const phases: Record<string, number> = {};
-    for (let i = 0; i < this.marks.length - 1; i++) {
-      phases[this.marks[i].phase] = (phases[this.marks[i].phase] ?? 0) + this.marks[i + 1].at_ms - this.marks[i].at_ms;
+    for (let i = 0; i < marks.length - 1; i++) {
+      phases[marks[i].phase] = (phases[marks[i].phase] ?? 0) + marks[i + 1].at_ms - marks[i].at_ms;
     }
     const config = Object.fromEntries(CONFIG_KEYS.map((k) => [k, process.env[k]?.trim() || null]));
     await this.writeJson('run.json', {

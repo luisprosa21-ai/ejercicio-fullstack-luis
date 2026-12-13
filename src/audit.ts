@@ -40,7 +40,7 @@ const lastNumber = (stderr: string, re: RegExp): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-export async function auditReel(file: string, opts: { duration: number; endCardSec: number; hasAudio: boolean }): Promise<AuditResult> {
+export async function auditReel(file: string, opts: { duration: number; endCardSec: number; hasAudio: boolean; silentByChoice?: boolean }): Promise<AuditResult> {
   const started = Date.now();
   const r = (s: number) => Math.round(s * 100) / 100;
   // Análisis a 360 px de ancho: suficiente para negro y congelados, y mucho más rápido que a 1080.
@@ -70,7 +70,7 @@ export async function auditReel(file: string, opts: { duration: number; endCardS
     const warnings: string[] = [];
     for (const b of black) warnings.push(`Tramo en negro de ${r(b.end - b.start)} s en ${b.start}–${b.end} s.`);
     for (const f of freeze) warnings.push(`Imagen congelada ${r(f.end - f.start)} s en ${f.start}–${f.end} s.`);
-    if (!opts.hasAudio) warnings.push('El reel no lleva audio (no hay música disponible).');
+    if (!opts.hasAudio && !opts.silentByChoice) warnings.push('El reel no lleva audio (no hay música disponible).');
     else if (loudness?.integrated_lufs != null) {
       const I = loudness.integrated_lufs;
       if (I < LOUDNESS.min) warnings.push(`Volumen bajo: ${I} LUFS (referencia de redes −14).`);
