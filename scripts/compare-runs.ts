@@ -139,18 +139,36 @@ async function main(): Promise<void> {
   const cb: any[] = renderB?.clips ?? [];
   out(`\n## Cortes (clips renderizados)\n`);
   out(`A: ${ca.length} clips · ${fmt(renderA?.duration, 2)} s — B: ${cb.length} clips · ${fmt(renderB?.duration, 2)} s\n`);
-  out(row(['#', 'A inicio–fin', 'B inicio–fin', 'Δ inicio', 'Δ fin', 'Estancia A / B', 'Layout A / B', 'Título A / B']));
+  out(row(['A ↔ B', 'A inicio–fin', 'B inicio–fin', 'Δ inicio', 'Δ fin', 'Estancia A / B', 'Layout A / B', 'Título A / B']));
   out(row(['---:', '---', '---', '---:', '---:', '---', '---', '---']));
+  // Emparejamiento por plano (máximo solape en el vídeo original), no por posición: si un clip cambia de
+  // sitio o falta, compararlos por orden desalinearía todos los siguientes.
+  const used = new Set<number>();
+  const partner = ca.map((a) => {
+    let best = -1;
+    let bestOverlap = 0.5;
+    cb.forEach((b, j) => {
+      const overlap = Math.min(a.end_sec, b.end_sec) - Math.max(a.start_sec, b.start_sec);
+      if (!used.has(j) && overlap > bestOverlap) {
+        bestOverlap = overlap;
+        best = j;
+      }
+    });
+    if (best >= 0) used.add(best);
+    return best;
+  });
   const drifts: number[] = [];
-  for (let i = 0; i < Math.max(ca.length, cb.length); i++) {
-    const a = ca[i];
-    const b = cb[i];
+  const rows = [
+    ...ca.map((a, i) => [a, partner[i] >= 0 ? cb[partner[i]] : undefined, `${i + 1}${partner[i] >= 0 ? ` ↔ ${partner[i] + 1}` : ''}`] as const),
+    ...cb.filter((_, j) => !used.has(j)).map((b) => [undefined, b, `— ↔ ${cb.indexOf(b) + 1}`] as const),
+  ];
+  for (const [a, b, label] of rows) {
     const ds = a && b ? b.start_sec - a.start_sec : null;
     const de = a && b ? b.end_sec - a.end_sec : null;
     if (ds !== null && de !== null) drifts.push(Math.abs(ds), Math.abs(de));
     out(
       row([
-        i + 1,
+        label,
         a ? `${fmt(a.start_sec, 2)}–${fmt(a.end_sec, 2)}` : '—',
         b ? `${fmt(b.start_sec, 2)}–${fmt(b.end_sec, 2)}` : '—',
         ds === null ? '—' : `${ds >= 0 ? '+' : ''}${ds.toFixed(2)}`,
@@ -161,7 +179,10 @@ async function main(): Promise<void> {
       ]),
     );
   }
-  if (drifts.length) out(`\nDesplazamiento medio de los cortes emparejados por orden: ${(drifts.reduce((s, d) => s + d, 0) / drifts.length).toFixed(2)} s (máximo ${Math.max(...drifts).toFixed(2)} s).`);
+  const matched = partner.filter((j) => j >= 0).length;
+  const sameOrder = partner.filter((j) => j >= 0).every((j, k, list) => k === 0 || j > list[k - 1]);
+  out(`\nPlanos de A presentes en B: ${matched}/${ca.length} · planos nuevos en B: ${cb.length - used.size} · mismo orden: ${sameOrder ? 'sí' : 'no'}.`);
+  if (drifts.length) out(`Desplazamiento medio de los cortes del mismo plano: ${(drifts.reduce((s, d) => s + d, 0) / drifts.length).toFixed(2)} s (máximo ${Math.max(...drifts).toFixed(2)} s).`);
 
   // Salida
   out(`\n## Archivo final\n`);
