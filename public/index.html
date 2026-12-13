@@ -302,6 +302,12 @@
     }
     .chip-btn:hover { border-color: var(--turquoise); }
     .chip-btn[aria-pressed=true] { background: var(--turquoise); border-color: var(--turquoise); color: #fff; }
+    .seg { display: flex; padding: 3px; gap: 3px; background: #eef2f4; border-radius: 10px; width: min(100%, 320px); margin: 0 auto; }
+    .seg button {
+      flex: 1; border: 0; background: transparent; border-radius: 8px; padding: 7px 10px; font: inherit; font-size: .8rem;
+      font-weight: 600; color: var(--muted); cursor: pointer;
+    }
+    .seg button[aria-pressed=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(15, 20, 25, .12); }
     .viewer-info { font-size: .78rem; color: var(--muted); text-align: center; min-height: 1.2em; }
     .viewer .btn { margin-top: 0; }
     .ed-progress { height: 6px; background: #e8edf0; border-radius: 99px; overflow: hidden; }
@@ -494,6 +500,10 @@
         </div>
 
         <aside class="viewer" aria-label="Vista previa del reel">
+          <div class="seg" role="group" aria-label="Modo de reproducción">
+            <button type="button" id="modeClip" aria-pressed="true" title="Bucle sobre el plano o la tarjeta final que estás editando">Solo este plano</button>
+            <button type="button" id="modeFull" aria-pressed="false" title="Reproduce el reel entero para revisar las transiciones">Reel completo</button>
+          </div>
           <div class="viewer-frame">
             <div id="remotion-preview"></div>
             <div class="viewer-fallback" id="viewerFallback" hidden></div>
@@ -812,7 +822,13 @@
         clips: plan.clips.map((c) => ({ ...c, _prevLayout: c.text_layout === 'clean_no_text' ? 'lower_third_left' : c.text_layout })),
         active: 0,
         props: null,
+        // "Solo este plano" por defecto: el visor se queda en bucle sobre lo que se está editando.
+        mode: 'clip',
+        focus: { index: 0 },
+        sourceLabel: '',
       };
+      $('modeClip').setAttribute('aria-pressed', 'true');
+      $('modeFull').setAttribute('aria-pressed', 'false');
       // Vídeo del visor: el archivo local (sin red; los saltos de ±0,5 s son instantáneos) o, si no está
       // en memoria, el bruto del servidor con peticiones Range.
       if (sourceObjectUrl) URL.revokeObjectURL(sourceObjectUrl);
@@ -904,6 +920,7 @@
     }
 
     function mountViewer() {
+      stopProxyPolling();
       if (!previewAvailable()) {
         $('viewerFallback').hidden = false;
         $('viewerFallback').textContent = 'El visor no está disponible: ejecuta "npm run preview:build" y recarga la página. Puedes seguir editando y renderizar igualmente.';
@@ -912,7 +929,8 @@
       $('viewerFallback').hidden = true;
       ed.props = ReelPreview.buildPreviewProps(previewInput());
       ReelPreview.mountPreview($('remotion-preview'), ed.props);
-      ReelPreview.seekToFrame(frameFor({ index: 0, at: 'text' }));
+      ReelPreview.setPlaybackRange(rangeFor(ed.focus));
+      ReelPreview.seekToFrame(frameFor({ index: 0, at: 'in' }));
       stopFrameListener?.();
       let lastPlaying = -1;
       stopFrameListener = ReelPreview.onFrame((frame) => {
@@ -922,6 +940,31 @@
         document.querySelectorAll('#edClips [data-index]').forEach((n) => n.classList.toggle('playing', Number(n.dataset.index) === i));
       });
       updateViewerInfo();
+      pollProxy();
+    }
+
+    // ---------- Proxy ligero del visor (540p, keyframe cada 0,5 s) ----------
+    let proxyTimer = null;
+    function stopProxyPolling() { clearTimeout(proxyTimer); proxyTimer = null; }
+    /** El servidor prepara el proxy en segundo plano: en cuanto está listo, el visor lo usa sin perder la posición. */
+    function pollProxy(attempt = 0) {
+      const jobId = ed.jobId;
+      ed.sourceLabel = sourceObjectUrl ? 'archivo local' : 'vídeo original';
+      updateViewerInfo();
+      fetch(ed.review.source.proxyStatusUrl, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((p) => {
+          if (!ed || ed.jobId !== jobId) return;
+          if (p?.status === 'ready' && p.url) {
+            ed.sourceUrl = p.url;
+            ed.sourceLabel = 'versión ligera 540p';
+            refreshPreview();
+            return;
+          }
+          if (p?.status === 'failed' || attempt > 200) { ed.sourceLabel += ' (sin versión ligera)'; updateViewerInfo(); return; }
+          proxyTimer = setTimeout(() => pollProxy(attempt + 1), 1500);
+        })
+        .catch(() => { proxyTimer = setTimeout(() => pollProxy(attempt + 1), 3000); });
     }
 
     function clipAtFrame(frame) {
@@ -933,11 +976,12 @@
       return idx;
     }
 
-    /** Fotograma al que saltar: entrada o salida del clip (al ajustar tiempos), texto ya visible, o tarjeta final. */
+    /** Fotograma al que saltar: entrada o salida del clip, texto ya visible, o tarjeta final. */
     function frameFor(target) {
       const p = ed.props;
       if (!p) return 0;
-      if (target.kind === 'end') return ReelPreview.endCardStart(p) + 45;
+      const endStart = ReelPreview.endCardStart(p);
+      if (target.kind === 'end') return target.at === 'in' ? endStart : endStart + 45;
       const i = Math.max(0, Math.min(target.index, p.clips.length - 1));
       const start = ReelPreview.clipStartFrames(p)[i];
       const dur = p.clips[i].durationInFrames;
@@ -947,12 +991,29 @@
       return start + Math.min(i === 0 ? 12 : 24, Math.floor(dur / 2));
     }
 
+    /** "Solo este plano": tramo exacto del plano (o de la tarjeta final) en bucle; "Reel completo": sin tramo. */
+    function rangeFor(focus) {
+      const p = ed.props;
+      if (!p || ed.mode !== 'clip') return null;
+      const total = ReelPreview.computeDurationInFrames(p);
+      if (focus.kind === 'end') return { inFrame: ReelPreview.endCardStart(p), outFrame: total - 1 };
+      const i = Math.max(0, Math.min(focus.index, p.clips.length - 1));
+      const start = ReelPreview.clipStartFrames(p)[i];
+      return { inFrame: start, outFrame: Math.min(total - 1, start + p.clips[i].durationInFrames - 1) };
+    }
+
     let refreshQueued = false;
     let pendingSeek = null;
-    /** Recalcula las props del visor (agrupando los cambios de un mismo fotograma) y, si se pide, salta. */
+    /**
+     * Recalcula las props del visor (agrupando los cambios de un mismo fotograma), actualiza el tramo en
+     * bucle y, si se pide, salta. Los saltos "suaves" (escribir un texto) no interrumpen la reproducción.
+     */
     function refreshPreview(seek) {
       if (!ed) return;
-      if (seek) pendingSeek = seek;
+      if (seek) {
+        pendingSeek = seek;
+        ed.focus = seek.kind === 'end' ? { kind: 'end' } : { index: seek.index };
+      }
       updateTotal();
       if (!previewAvailable() || refreshQueued) return;
       refreshQueued = true;
@@ -961,21 +1022,39 @@
         if (!ed) return;
         ed.props = ReelPreview.buildPreviewProps(previewInput());
         ReelPreview.updatePreview(ed.props);
-        if (pendingSeek) ReelPreview.seekToFrame(frameFor(pendingSeek));
+        ReelPreview.setPlaybackRange(rangeFor(ed.focus));
+        const target = pendingSeek;
         pendingSeek = null;
+        if (target && !(target.soft && ReelPreview.isPlaying())) {
+          // En "Solo este plano", elegir un plano o ajustar sus tiempos lleva el cabezal a su inicio.
+          const at = ed.mode === 'clip' && !target.soft ? 'in' : target.at;
+          ReelPreview.seekToFrame(frameFor({ ...target, at }));
+        }
         updateViewerInfo();
       });
     }
 
+    function setMode(mode) {
+      ed.mode = mode;
+      $('modeClip').setAttribute('aria-pressed', String(mode === 'clip'));
+      $('modeFull').setAttribute('aria-pressed', String(mode === 'full'));
+      if (mode === 'clip') refreshPreview(ed.focus.kind === 'end' ? { kind: 'end', at: 'in' } : { index: ed.focus.index, at: 'in' });
+      else refreshPreview();
+    }
+    $('modeClip').addEventListener('click', () => ed && setMode('clip'));
+    $('modeFull').addEventListener('click', () => ed && setMode('full'));
+
     function updateViewerInfo() {
       if (!ed) return;
       const c = ed.clips[ed.active];
-      $('viewerInfo').textContent = c ? `Plano activo: ${clipName(c, ed.active)} · ${fmtSec(c.end_sec - c.start_sec)}` : '';
+      const focus = ed.focus?.kind === 'end' ? 'Tarjeta final · 3,0 s' : c ? `${clipName(c, ed.active)} · ${fmtSec(c.end_sec - c.start_sec)}` : '';
+      const loop = ed.mode === 'clip' ? 'En bucle: ' : 'Plano activo: ';
+      $('viewerInfo').textContent = `${loop}${focus}${ed.sourceLabel ? ` — vídeo: ${ed.sourceLabel}` : ''}`;
     }
 
     $('vwHook').addEventListener('click', () => setActive(0, 'in'));
     $('vwActive').addEventListener('click', () => refreshPreview({ index: ed.active, at: 'in' }));
-    $('vwEnd').addEventListener('click', () => refreshPreview({ kind: 'end' }));
+    $('vwEnd').addEventListener('click', () => refreshPreview({ kind: 'end', at: 'in' }));
     $('vwSafe').addEventListener('click', () => {
       const on = $('vwSafe').getAttribute('aria-pressed') !== 'true';
       $('vwSafe').setAttribute('aria-pressed', String(on));
@@ -992,7 +1071,7 @@
       audio.src = ed.review.music.previewBase + encodeURIComponent(id);
     }
     $('edMusic').addEventListener('change', () => { updateAudio(); refreshPreview(); });
-    $('edStyle').addEventListener('change', () => refreshPreview({ index: ed.active, at: 'text' }));
+    $('edStyle').addEventListener('change', () => refreshPreview(ed.focus.kind === 'end' ? { kind: 'end', soft: true } : { index: ed.active, at: 'text', soft: true }));
     $('edAccent').addEventListener('input', () => refreshPreview());
     $('edWatermark').addEventListener('change', () => refreshPreview());
 
@@ -1026,15 +1105,15 @@
       const max = ed?.review.recommended.hookWords ?? 4;
       $('hookWarn').textContent = n > max ? `Tiene ${n} palabras: en móvil se lee mejor con ${max} o menos.` : '';
     }
-    $('edHook').addEventListener('input', () => { checkHook(); refreshPreview({ index: 0, at: 'text' }); });
-    $('edHook').addEventListener('focus', () => refreshPreview({ index: 0, at: 'text' }));
+    $('edHook').addEventListener('input', () => { checkHook(); refreshPreview({ index: 0, at: 'text', soft: true }); });
+    $('edHook').addEventListener('focus', () => { if (ed?.focus.index !== 0) refreshPreview({ index: 0, at: 'text' }); });
 
     // Tarjeta final: cualquier cambio lleva el visor a sus fotogramas.
     ['endHeadline', 'endDetails', 'endCta'].forEach((id) => {
-      $(id).addEventListener('input', () => refreshPreview({ kind: 'end' }));
-      $(id).addEventListener('focus', () => refreshPreview({ kind: 'end' }));
+      $(id).addEventListener('input', () => refreshPreview({ kind: 'end', soft: true }));
+      $(id).addEventListener('focus', () => { if (ed?.focus.kind !== 'end') refreshPreview({ kind: 'end', at: 'in' }); });
     });
-    ['endShowPrice', 'endShowLocation', 'endShowArea', 'endShowCta'].forEach((id) => $(id).addEventListener('change', () => refreshPreview({ kind: 'end' })));
+    ['endShowPrice', 'endShowLocation', 'endShowArea', 'endShowCta'].forEach((id) => $(id).addEventListener('change', () => refreshPreview({ kind: 'end', soft: true })));
 
     // ---------- Planos (acordeón) ----------
     function totalSec() { return ed.clips.reduce((sum, c) => sum + (c.end_sec - c.start_sec), 0); }
@@ -1117,7 +1196,7 @@
       const hook = i === 0;
       const showsText = c.text_layout !== 'clean_no_text';
       const titleMax = ed.review.recommended.titleWords;
-      const sync = () => refreshPreview({ index: i, at: 'text' });
+      const sync = () => refreshPreview({ index: i, at: 'text', soft: true });
 
       const name = el('b', { text: clipName(c, i) });
       const head = el('div', { class: 'clip-head' }, [
@@ -1181,7 +1260,9 @@
       const card = el('div', { class: hook ? 'clip-row hook' : 'clip-row' }, [img, body]);
       card.dataset.index = String(i);
       // Volver a un campo del plano activo recoloca el visor en ese plano.
-      card.addEventListener('focusin', (e) => { if (e.target.matches('input[type=text], select')) sync(); });
+      card.addEventListener('focusin', (e) => {
+        if (e.target.matches('input[type=text], select') && ed.focus.index !== i) refreshPreview({ index: i, at: 'text' });
+      });
       return card;
     }
 
