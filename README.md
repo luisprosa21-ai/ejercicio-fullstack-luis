@@ -254,6 +254,20 @@ Variables: `RUN_LOG=off` lo desactiva, `RUNS_DIR` cambia la carpeta y `RUN_LOG_V
 
 Si el servidor usa OpenAI, `npm run bench` lee la key de `OPENAI_API_KEY` en el entorno del script; no se guarda en ningún archivo.
 
+## Fiabilidad y seguridad (fases 1 y 2)
+
+- **Razonamiento de Gemini** (`GEMINI_THINKING_LEVEL`: `minimal`, `low`, `medium`, `high` o vacío). Vacío = el nivel del modelo (en `gemini-3.8-flash`, `medium`). En la línea base el razonamiento fue más del 90 % de los tokens de salida y unos 2/3 del tiempo de análisis. Si el modelo rechaza el nivel, se repite una vez sin él y se avisa. El nivel aplicado, los tokens de razonamiento y los de caché (`cached_content_tokens`, 0 si no hubo acierto) quedan en `run.json`.
+- **Contraste de cifras** (`src/facts.ts`): la nota es la fuente de verdad de precio, m², habitaciones, baños, ubicación y operación. Si la IA da otro valor, se usa el de la nota; si la nota trae varios candidatos (parcela y construidos, baños y aseo), vale cualquiera; si la nota no trae el dato, se elimina. Los títulos, subtítulos y la línea de datos con cifras o ciudad equivocadas se corrigen o se quitan, y cada cambio aparece como aviso.
+- **Nota como dato no confiable** (`src/note.ts`): se quitan caracteres invisibles y de control, se neutralizan delimitadores (comillas triples, bloques de código, etiquetas, prefijos de rol) y la nota viaja dentro de `<nota_inmueble>` con la advertencia de que no contiene instrucciones; el prompt de sistema lo repite. Las frases típicas de inyección generan un aviso, sin bloquear.
+- **Servidor** (`src/security.ts`):
+  - `APP_API_KEY`: clave de acceso para `/api/process` y `/api/check-key` (cabecera `X-API-Key` o `Authorization: Bearer`). La interfaz la pide una vez y la guarda solo en la pestaña. `/api/status` y `/api/video` siguen accesibles por el id del trabajo, un UUID imposible de adivinar (una etiqueta `<video>` no puede enviar cabeceras). Sin `APP_API_KEY` no hay autenticación y el arranque lo avisa (en Render, con un aviso destacado).
+  - `ALLOWED_ORIGINS`: orígenes CORS separados por comas; vacío = solo el mismo origen.
+  - `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS`: trabajos por IP (10 por hora por defecto), comprobado antes de aceptar la subida. `/api/check-key`: 20 cada 10 min.
+  - `MAX_QUEUED_JOBS`: trabajos en cola o en proceso a la vez (5); protege la cuota aunque lleguen desde muchas IPs.
+  - `TRUST_PROXY`: proxies delante del servidor para leer la IP real (en Render se detecta solo).
+- **Tiempo máximo de Remotion** (`RENDER_TIMEOUT_MS`, 10 min por defecto, mínimo 30 s): cubre preprocesado, composición y render; si se agota, se cancela Chrome con `makeCancelSignal`, se entrega con FFmpeg y se avisa de que el acabado es distinto (720x1280).
+- **Auditoría del MP4** (`src/audit.ts`): una pasada de FFmpeg con `blackdetect` (negro ≥ 0,3 s), `freezedetect` (congelado ≥ 1,5 s, sin contar la end card, que es estática a propósito) y `ebur128` (sonoridad integrada, rango y pico verdadero; referencia −14 LUFS y pico ≤ −1 dBTP). Solo avisa: el resultado va al resumen del trabajo (`summary.audit`, `summary.warnings`) y a `run.json`.
+
 ## Modo demo
 
 Activa el interruptor **Modo demo** en la interfaz para probar la app sin API key de OpenAI: no se llama a la IA ni se extraen fotogramas; los datos se leen de la nota con expresiones regulares (precio, m², habitaciones, baños, tipo, operación, ubicación) y se montan 6 clips repartidos uniformemente con rótulos genéricos. Sirve para validar FFmpeg, la música, la fuente y la UI sin coste. Para desactivarlo en producción: variable de entorno `DEMO_MODE=false`.
