@@ -29,6 +29,9 @@ src/brand.ts           Lectura y validación de brand.json (Brand Kit)
 src/edit.ts            Plan editorial compartido: reglas automáticas o plan revisado a mano (editor)
 src/review.ts          Editor en dos pasos: contenido de la revisión, miniaturas y validación de /api/render
 src/loudness.ts        Normalización de sonoridad del MP4 final (−14 LUFS, pico ≤ −1 dBTP)
+src/endcard.ts         Reglas puras del editor (limpieza de textos y conmutadores de la tarjeta final)
+src/reel-props.ts      Plan → props de Remotion: compartido por el render y el visor del navegador
+preview/index.tsx      Visor del editor (@remotion/player), empaquetado con esbuild en public/preview/
 brand.json             Marca activa (ver brand.example.json)
 public/index.html      Interfaz (HTML + CSS + JS sin dependencias)
 assets/                music.mp3, font.ttf y brands/ (logos de cada inmobiliaria)
@@ -41,8 +44,8 @@ Requisitos: Node 20.12+ y `ffmpeg`/`ffprobe` en el PATH.
 ```bash
 npm install
 cp .env.example .env     # pon aquí tus claves (.env está en .gitignore; .env.example se sube a git)
-npm run remotion:bundle  # opcional: bundle precompilado (si no, se compila en el primer render)
-npm run dev              # http://localhost:3000
+npm run remotion:bundle  # bundle precompilado del render (si no existe, se compila en el primer render; si existe, rehazlo tras cambiar remotion/)
+npm run dev              # http://localhost:3000 (antes empaqueta el visor del editor: npm run preview:build)
 npm run typecheck        # tsc --noEmit
 ```
 
@@ -283,6 +286,11 @@ Si el servidor usa OpenAI, `npm run bench` lee la key de `OPENAI_API_KEY` en el 
 - **Renderizar vídeo final** envía `POST /api/render` (multipart: `payload` JSON y `logo` opcional). El servidor valida todo: tiempos finitos dentro de `[0, duración]`, fin > inicio, mínimo 1 s, como mucho 20 clips y 60 s en total; textos sin etiquetas ni caracteres de control; estilos, layouts, transiciones, estancias y música contra sus catálogos. Los datos del inmueble y el inventario salen siempre del análisis del servidor, y `showPrice: false` de `brand.json` no se puede saltar. Se renderiza respetando el orden, los tiempos y los textos revisados (modo `manual`), con la misma auditoría y el mismo registro en `runs/` (`plan.review.json`, `plan.edited.json`, `edit_mode` y `editor` en `run.json`). Se puede volver a renderizar desde el editor: cada render extra crea su propio registro (`parent_run`).
 - **Generar sin revisar** sigue usando `POST /api/process` en un solo paso; `npm run bench` y `npm run compare` no cambian.
 - Los trabajos en revisión caducan tras 30 min sin actividad. Miniaturas (`/api/frame/:jobId?t=`) y preescucha (`/api/music/:jobId/:pista`) usan el id del trabajo, como `/api/video`.
+- **Vista previa en vivo** (`preview/`, `@remotion/player` 4.0.548, misma versión que `remotion`). La pantalla de revisión tiene dos columnas: a la izquierda el editor (los planos en acordeón: solo el activo se despliega) y a la derecha, fija, la composición real de Remotion en 9:16 con sus controles. El visor reutiliza `RealEstateReel` y las props salen de `src/reel-props.ts`, la misma traducción que usa el render, así que tipografías, plantillas, animaciones, rótulos, logo, transiciones y tarjeta final coinciden con el MP4. Diferencias: en el navegador cada clip es un tramo del vídeo bruto con `<Html5Video>` (`<OffthreadVideo>` solo funciona en el render) con el mismo encuadre que el preprocesado (recorte centrado o encajado sobre fondo desenfocado) y un etalonaje aproximado con CSS.
+  - El vídeo del visor es el archivo local (`URL.createObjectURL`): sin red y con saltos instantáneos. Si no está en memoria, se usa `GET /api/jobs/:jobId/source` (Range, `206 Partial Content`). Si el navegador no puede decodificarlo (p. ej. HEVC), cada plano muestra su fotograma fijo.
+  - Al elegir o editar un plano el visor salta a él (al ajustar el inicio, a su primer fotograma; al ajustar el fin, al último; al editar textos, cuando el rótulo ya se lee). Al editar la tarjeta final salta a ella. Estilo, color, logo, música y textos se aplican al instante.
+  - **Zonas seguras (Reels/TikTok)**: guía superpuesta solo en el visor (cabecera, columna de iconos y descripción), con las mismas cotas que `SAFE` en `remotion/timeline.ts`.
+  - `npm run preview:build` genera `public/preview/preview.js` (no se sube a git; se ejecuta solo antes de `npm run dev` y `npm start`, y en la imagen Docker). `npm run preview:watch` lo regenera al editar `preview/`, `remotion/` o `src/`.
 - **Sonoridad** (`src/loudness.ts`): tras el render (FFmpeg o Remotion) el audio se normaliza a −14 LUFS integrados con `loudnorm` en dos pasadas (objetivo de pico −1,5 dBTP para dejar margen al AAC; la auditoría comprueba que el resultado real queda ≤ −1 dBTP). El vídeo se copia sin recodificar y la duración no cambia. El resultado va a `summary.loudness` y `run.json`; si falla, se entrega con el volumen original y un aviso.
 
 ## Modo demo
@@ -320,6 +328,7 @@ Activa el interruptor **Modo demo** en la interfaz para probar la app sin API ke
 | POST | `/api/render` (multipart: `payload` = `{ jobId, plan, options }`, `logo` opcional) | `202 { jobId }` |
 | GET | `/api/status/:jobId` | `{ status, progress, step, videoUrl, summary, error, review? }` |
 | GET | `/api/frame/:jobId?t=` · `/api/music/:jobId/:pista` · `/api/brand-logo/:jobId` | miniatura, preescucha, logo (editor) |
+| GET | `/api/jobs/:jobId/source` (admite `Range`) · `/api/jobs/:jobId/font/...` | vídeo bruto y fuentes propias para el visor |
 | GET | `/api/video/:jobId[?download]` | `video/mp4` |
 
 Códigos de error: `INVALID_API_KEY`, `NO_CREDIT`, `RATE_LIMIT`, `MODEL_ACCESS`, `REGION_BLOCKED`, `AI_TIMEOUT`, `AI_UNAVAILABLE`, `AI_INVALID`, `UNSUPPORTED_FORMAT`, `FILE_TOO_LARGE`, `PROCESSING_ERROR`; editor: `JOB_NOT_FOUND`, `JOB_BUSY`, `INVALID_PLAN`, `INVALID_LOGO`, `INVALID_RENDER_REQUEST`, `QUEUE_FULL`.
