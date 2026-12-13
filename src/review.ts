@@ -5,9 +5,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { BrandConfig } from './brand';
 import { availableTracks, availableTrackFile, NO_MUSIC_ID } from './config/musicCatalog';
-import { mentionsPrice } from './copy';
 import { MANUAL_LIMITS, editPlan } from './edit';
-import { replaceLocation } from './facts';
+import { TEXT_MAX, applyEndCardToggles, cleanText } from './endcard';
 import { hasValidPrice, type ReelPlan } from './openai.service';
 import { ROOM_TYPES, isRoomType } from './rooms';
 import { STYLES, TEXT_LAYOUTS, VISUAL_STYLES, isTextLayout, isVisualStyle } from './styles';
@@ -23,7 +22,6 @@ const run = promisify(execFile);
 /** Longitudes recomendadas (aviso suave en el editor, nunca bloquean). */
 export const RECOMMENDED = { hookWords: 4, titleWords: 5, subtitleWords: 4 } as const;
 
-const TEXT_MAX = { hook: 80, caption: 80, subtitle: 60, room: 40, headline: 80, details: 160, cta: 60 } as const;
 
 /** Miniatura de un instante del bruto (fotogramas en caché, cuantizados a 0,1 s). */
 export async function frameAt(videoPath: string, framesDir: string, t: number, duration: number): Promise<string> {
@@ -60,6 +58,10 @@ export interface ReviewPayload {
     priceAvailable: boolean;
     watermark: boolean;
   };
+  /** Vídeo bruto para el visor: /api/jobs/:jobId/source (si el navegador no tiene el archivo local). */
+  source: { url: string; vertical: boolean; width: number; height: number };
+  /** Fuentes propias de la agencia por familia visual (null = las de la plantilla). */
+  fonts: Record<string, { titleUrl: string | null; bodyUrl: string | null }>;
   limits: typeof MANUAL_LIMITS;
   recommended: typeof RECOMMENDED;
   warnings: string[];
@@ -73,11 +75,13 @@ export async function buildReview(
   jobId: string,
   plan: ReelPlan,
   videoPath: string,
-  sourceDuration: number,
+  info: { duration: number; width: number; height: number; isVertical: boolean },
   framesDir: string,
   brand: BrandConfig,
   warnings: string[],
+  fontUrls: ReviewPayload['fonts'],
 ): Promise<ReviewPayload> {
+  const sourceDuration = info.duration;
   const { art, coverage } = editPlan(plan, sourceDuration, false, true);
   const reviewPlan: ReelPlan = {
     ...plan,
@@ -114,22 +118,15 @@ export async function buildReview(
       priceAvailable: hasValidPrice(plan.property.price),
       watermark: brand.watermark !== false,
     },
+    source: { url: `/api/jobs/${jobId}/source`, vertical: info.isVertical, width: info.width, height: info.height },
+    fonts: fontUrls,
     limits: MANUAL_LIMITS,
     recommended: RECOMMENDED,
     warnings,
   };
 }
 
-/** Texto del editor: sin caracteres de control ni etiquetas, espacios normalizados y longitud acotada. */
-export function cleanText(value: unknown, max: number): string {
-  return String(value ?? '')
-    .normalize('NFC')
-    .replace(/[\u0000-\u001F\u007F​-‏‪-‮⁠-⁤﻿]/g, ' ')
-    .replace(/<[^>]*>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, max);
-}
+export { cleanText };
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -202,20 +199,11 @@ export function validateRenderRequest(
   const showLocation = o.showLocation !== false;
   const showArea = o.showArea !== false;
   const showCta = o.showCta !== false;
-  let details = cleanText(ec.details_line ?? base.end_card.details_line, TEXT_MAX.details);
-  let headline = cleanText(ec.headline ?? base.end_card.headline, TEXT_MAX.headline);
-  const parts = (s: string) => s.split('·').map((x) => x.trim()).filter(Boolean);
-  if (!showPrice) details = parts(details).filter((x) => !mentionsPrice(x, base.property.price)).join(' · ');
-  if (!showArea) details = parts(details).filter((x) => !/\d\s*(m²|m2|metros)/i.test(x)).join(' · ');
-  if (!showLocation && base.property.location) {
-    // "Vilanova i la Geltrú, Barcelona": se quita la ubicación completa y cada una de sus partes.
-    const names = [base.property.location, ...base.property.location.split(/[,(/)]/)].map((x) => x.trim()).filter((x) => x.length > 2);
-    for (const name of names) {
-      details = replaceLocation(details, name, null);
-      headline = replaceLocation(headline, name, null);
-    }
-  }
-  const cta = showCta ? cleanText(ec.cta ?? base.end_card.cta, TEXT_MAX.cta) : '';
+  const endCard = applyEndCardToggles(
+    { headline: ec.headline ?? base.end_card.headline, details_line: ec.details_line ?? base.end_card.details_line, cta: ec.cta ?? base.end_card.cta },
+    base.property,
+    { showPrice, showLocation, showArea, showCta },
+  );
 
   // Marca: color de acento (primaryColor es el que usan las plantillas para acentos), logo y marca de agua.
   const accent = typeof o.accentColor === 'string' && HEX.test(o.accentColor) ? o.accentColor : baseBrand.primaryColor;
@@ -238,11 +226,7 @@ export function validateRenderRequest(
     music_reason: musicId && musicId !== base.selected_music_id ? 'Elegida en el editor' : base.music_reason,
     hook_title: cleanText(p.hook_title ?? base.hook_title, TEXT_MAX.hook),
     clips,
-    end_card: {
-      headline,
-      details_line: details,
-      cta,
-    },
+    end_card: endCard,
   };
   return {
     plan,

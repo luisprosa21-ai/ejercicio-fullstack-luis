@@ -94,7 +94,7 @@ const WarmScene: React.FC<{ clip: ReelClip; index: number; props: ReelProps }> =
 
   return (
     <AbsoluteFill>
-      <ClipVideo src={clip.src} zoomTo={1.03} punchFrames={punchFrames} label={`CLIP ${index + 1}`} />
+      <ClipVideo src={clip.src} preview={clip.preview} zoomTo={1.03} punchFrames={punchFrames} label={`CLIP ${index + 1}`} />
       {hasText ? (
         <>
           <Scrim layout={layout} opacity={scrim} strength="strong" />

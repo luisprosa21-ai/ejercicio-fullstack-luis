@@ -27,8 +27,8 @@ import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { probeVideo, extractFrames, renderReel, checkFfmpeg, ASSETS_DIR, type VideoInfo } from './video.service';
-import { effectiveConcurrency, renderReelWithRemotion, renderTimeoutMs, resolveEngine, type RenderEngine } from './remotion.service';
-import { isVisualStyle, type VisualStyleId } from './styles';
+import { agencyFontFiles, effectiveConcurrency, renderReelWithRemotion, renderTimeoutMs, resolveEngine, type RenderEngine } from './remotion.service';
+import { VISUAL_STYLES, getStyle, isVisualStyle, type VisualStyleId } from './styles';
 import type { CoverageReport } from './clips';
 import {
   analyzeProperty,
@@ -260,7 +260,7 @@ async function runPipeline(
     if (mode === 'review') {
       // Editor en dos pasos: el render espera a que una persona revise el plan (/api/render).
       updateJob(jobId, { progress: 50, step: 'Generando miniaturas' });
-      const review = await buildReview(jobId, plan, videoPath, info.duration, path.join(job.dir, 'thumbs'), brand, warnings);
+      const review = await buildReview(jobId, plan, videoPath, info, path.join(job.dir, 'thumbs'), brand, warnings, previewFonts(jobId));
       await rec.writeJson('plan.review.json', review.plan);
       rec.mark('review');
       await rec.finish('review', { warnings });
@@ -694,6 +694,47 @@ app.get('/api/frame/:jobId', async (req, res) => {
   } catch {
     res.status(404).end();
   }
+});
+
+/** Fuentes propias de la agencia por familia visual, servidas al visor del editor. */
+function previewFonts(jobId: string): Record<string, { titleUrl: string | null; bodyUrl: string | null }> {
+  const url = (file: string | null) =>
+    file ? `/api/jobs/${jobId}/font/${path.relative(ASSETS_DIR, file).split(path.sep).map(encodeURIComponent).join('/')}` : null;
+  return Object.fromEntries(
+    VISUAL_STYLES.map((id) => {
+      const files = agencyFontFiles(getStyle(id));
+      return [id, { titleUrl: url(files.title), bodyUrl: url(files.body) }];
+    }),
+  );
+}
+
+/**
+ * Vídeo bruto para el visor (@remotion/player) cuando el navegador no tiene el archivo local (otra
+ * pestaña, modo demo recargado...). sendFile atiende Range con 206 Partial Content: el visor puede
+ * saltar a cualquier punto sin descargar el vídeo entero.
+ */
+app.get('/api/jobs/:jobId/source', (req, res) => {
+  const job = reviewJob(req.params.jobId);
+  const file = job?.state?.videoPath;
+  if (!file || !existsSync(file)) {
+    res.status(404).end();
+    return;
+  }
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.sendFile(file, { acceptRanges: true });
+});
+
+/** Fuentes de assets/fonts para el visor (solo archivos de fuente, nunca fuera de assets/fonts). */
+app.get('/api/jobs/:jobId/font/*rel', (req, res) => {
+  const segments = (req.params as unknown as { rel: string[] }).rel;
+  const full = path.resolve(ASSETS_DIR, ...segments);
+  const inside = full.startsWith(path.join(ASSETS_DIR, 'fonts') + path.sep);
+  if (!reviewJob(req.params.jobId) || !inside || !/\.(ttf|otf|woff2?)$/i.test(full) || !existsSync(full)) {
+    res.status(404).end();
+    return;
+  }
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.sendFile(full);
 });
 
 /** Preescucha de las pistas disponibles (solo para trabajos del editor). */

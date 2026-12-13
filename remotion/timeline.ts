@@ -55,3 +55,15 @@ export function computeDurationInFrames(props: ReelProps): number {
 export function endCardStart(props: ReelProps): number {
   return computeDurationInFrames(props) - END_CARD_FRAMES;
 }
+
+/** Fotograma en el que empieza cada clip (con los solapes de las transiciones). Lo usa el visor del editor. */
+export function clipStartFrames(props: ReelProps): number[] {
+  const starts: number[] = [];
+  let at = 0;
+  props.clips.forEach((clip, i) => {
+    at -= transitionFrames(props, i);
+    starts.push(Math.max(0, at));
+    at += clip.durationInFrames;
+  });
+  return starts;
+}

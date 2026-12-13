@@ -6,7 +6,8 @@ import type { BrandConfig } from './brand';
 import { type CoverageReport } from './clips';
 import { resolveMusicFile } from './config/musicCatalog';
 import { editPlan } from './edit';
-import { getStyle, type SanitizedClip, type VisualStyleId } from './styles';
+import { clipTexts, endCardBackgroundClip, templateFor, transitionFor } from './reel-props';
+import { getStyle, type SanitizedClip } from './styles';
 import {
   ASSETS_DIR,
   baseVideoFilter,
@@ -19,7 +20,7 @@ import {
   type VideoInfo,
 } from './video.service';
 import { computeDurationInFrames, FPS, HEIGHT, WIDTH } from '../remotion/timeline';
-import type { ReelClip, ReelProps, ReelTransition, TemplateId } from '../remotion/types';
+import type { ReelClip, ReelProps, TemplateId } from '../remotion/types';
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const ENTRY_POINT = path.join(PROJECT_ROOT, 'remotion', 'index.ts');
@@ -59,16 +60,21 @@ export function resolveEngine(): { engine: RenderEngine; warning: string | null 
 }
 
 /** bold_showcase no tiene plantilla Remotion propia: comparte el lenguaje ágil de urban_dynamic. */
-export function templateFor(style: VisualStyleId): TemplateId {
-  if (style === 'bold_showcase') return 'urban_dynamic';
-  return style;
-}
+export { templateFor };
 
-function transitionFor(template: TemplateId, transition: SanitizedClip['transition_in']): ReelTransition {
-  if (transition === 'cut') return 'cut';
-  if (template === 'urban_dynamic') return 'slide';
-  // warm_minimal: sin wipes; cualquier transición animada es un fundido corto.
-  return 'fade';
+/**
+ * Fuentes propias de la agencia (assets/fonts/...) para una familia visual; null = la pareja tipográfica
+ * de la plantilla (font.ttf genérica o fuente del sistema no cuentan como propias).
+ */
+export function agencyFontFiles(style: ReturnType<typeof getStyle>): { title: string | null; body: string | null } {
+  let fonts: { title: string; body: string };
+  try {
+    fonts = resolveFonts(style);
+  } catch {
+    return { title: null, body: null };
+  }
+  const own = (file: string) => (path.basename(file) === 'font.ttf' || !file.startsWith(ASSETS_DIR + path.sep) ? null : file);
+  return { title: own(fonts.title), body: own(fonts.body) };
 }
 
 /**
@@ -104,9 +110,9 @@ export const END_CARD_BG = 'endcard_bg.jpg';
  */
 async function extractEndCardFrame(files: string[], clips: SanitizedClip[], jobDir: string): Promise<string | null> {
   if (!files.length) return null;
-  const heroIndex = clips.findIndex((c, i) => i > 0 && c.importance === 'hero');
-  const source = files[heroIndex > 0 ? heroIndex : 0];
-  const clip = clips[heroIndex > 0 ? heroIndex : 0];
+  const index = endCardBackgroundClip(clips);
+  const source = files[index];
+  const clip = clips[index];
   const mid = Math.max(0, (clip.end_sec - clip.start_sec) / 2);
   const out = path.join(jobDir, END_CARD_BG);
   try {
@@ -252,15 +258,14 @@ export async function renderReelWithRemotion(
       transitionIn: transitionFor(template, clip.transition_in),
       layout: clip.text_layout,
       animation: clip.text_animation,
-      title: i === 0 ? plan.hook_title : clip.caption || clip.subtitle_detail,
-      subtitle: i === 0 || clip.caption ? clip.subtitle_detail : '',
+      ...clipTexts(clip, i, plan.hook_title),
     });
   }
 
   const music = resolveMusicFile(plan.selected_music_id, style.id, { anyStyle: options.manual === true });
   // Solo fuentes propias de la agencia (assets/fonts/...): si no hay, cada plantilla usa su pareja tipográfica.
-  const fonts = resolveFonts(style);
-  const customFont = (file: string) => (path.basename(file) === 'font.ttf' || !file.startsWith(ASSETS_DIR) ? null : urls.staticFile(file));
+  const fonts = agencyFontFiles(style);
+  const customFont = (file: string | null) => (file ? urls.staticFile(file) : null);
   const endCardBackground = await extractEndCardFrame(files, art.clips, jobDir);
   const logoUsed = Boolean(brand.logoPath);
   const props: ReelProps = {

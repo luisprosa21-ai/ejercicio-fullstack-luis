@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AbsoluteFill,
   Audio,
+  Html5Video,
   Img,
   OffthreadVideo,
   continueRender,
@@ -12,7 +13,7 @@ import {
 } from 'remotion';
 import { fontUrlsFor } from '../fonts';
 import { LOWER_THIRD, SAFE } from '../timeline';
-import type { ReelBrand, ReelClip, ReelProps, TemplateId } from '../types';
+import type { ReelBrand, ReelClip, ReelClipPreview, ReelProps, TemplateId } from '../types';
 
 export const TITLE_FONT = 'ReelTitle';
 export const BODY_FONT = 'ReelBody';
@@ -35,6 +36,10 @@ export function useBrandFonts(fonts: ReelProps['fonts'], style: TemplateId): voi
       entries.map(async ([family, url]) => {
         const face = new FontFace(family, `url("${url}")`, { weight: '100 900' });
         await face.load();
+        // En la vista previa el estilo cambia sin desmontar: se retira la pareja anterior de esa familia.
+        document.fonts.forEach((old) => {
+          if (old.family.replace(/"/g, '') === family && old !== face) document.fonts.delete(old);
+        });
         document.fonts.add(face);
       }),
     )
@@ -65,8 +70,9 @@ export function guardPrice(text: string, brand: ReelBrand): string {
  * Clip con micro-zoom continuo. Con `punch`, los primeros fotogramas van más cerrados y cortan
  * al plano estable (hook quick_flash). Sin src se pinta un placeholder (Studio con props de ejemplo).
  */
-export const ClipVideo: React.FC<{ src: string; zoomTo: number; punchFrames?: number; label?: string }> = ({
+export const ClipVideo: React.FC<{ src: string; preview?: ReelClipPreview; zoomTo: number; punchFrames?: number; label?: string }> = ({
   src,
+  preview,
   zoomTo,
   punchFrames = 0,
   label,
@@ -82,6 +88,8 @@ export const ClipVideo: React.FC<{ src: string; zoomTo: number; punchFrames?: nu
       <AbsoluteFill style={{ transform: `scale(${zoom})` }}>
         {src ? (
           <OffthreadVideo src={src} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        ) : preview ? (
+          <PreviewSource preview={preview} />
         ) : (
           <AbsoluteFill
             style={{
@@ -98,6 +106,48 @@ export const ClipVideo: React.FC<{ src: string; zoomTo: number; punchFrames?: nu
           </AbsoluteFill>
         )}
       </AbsoluteFill>
+    </AbsoluteFill>
+  );
+};
+
+/** Etalonaje ligero del preprocesado de FFmpeg (eq contrast/brightness/saturation), aproximado con CSS. */
+const PREVIEW_GRADE = 'contrast(1.05) brightness(1.02) saturate(1.08)';
+
+/**
+ * Vista previa del editor (@remotion/player): el tramo del vídeo bruto con <Html5Video>, que funciona
+ * en el navegador (<OffthreadVideo> solo existe en el render). Reproduce el encuadre del preprocesado:
+ * vertical recortado al centro; horizontal encajado sobre un fondo desenfocado. Si el navegador no puede
+ * decodificar el archivo (p. ej. HEVC), se muestra el fotograma fijo del plano.
+ */
+const PreviewSource: React.FC<{ preview: ReelClipPreview }> = ({ preview }) => {
+  const { fps } = useVideoConfig();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [preview.url]);
+  const fit = preview.vertical ? 'cover' : 'contain';
+  const media = failed ? (
+    preview.posterUrl ? <img src={preview.posterUrl} alt="" style={{ width: '100%', height: '100%', objectFit: fit, filter: PREVIEW_GRADE }} /> : null
+  ) : (
+    <Html5Video
+      src={preview.url}
+      trimBefore={Math.max(0, Math.round(preview.startSec * fps))}
+      muted
+      pauseWhenBuffering
+      acceptableTimeShiftInSeconds={0.3}
+      onError={() => setFailed(true)}
+      style={{ width: '100%', height: '100%', objectFit: fit, filter: PREVIEW_GRADE }}
+    />
+  );
+  if (preview.vertical) return <AbsoluteFill>{media}</AbsoluteFill>;
+  return (
+    <AbsoluteFill style={{ backgroundColor: '#111' }}>
+      {preview.posterUrl ? (
+        <img
+          src={preview.posterUrl}
+          alt=""
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(28px) brightness(0.9)', transform: 'scale(1.15)' }}
+        />
+      ) : null}
+      <AbsoluteFill>{media}</AbsoluteFill>
     </AbsoluteFill>
   );
 };
