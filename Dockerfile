@@ -1,4 +1,4 @@
-# --- Etapa 1: bundle de Remotion precompilado (webpack necesita devDependencies; en caliente cuesta ~640 MB)
+# --- Etapa 1: bundle de Remotion precompilado y visor del editor (webpack necesita devDependencies; en caliente cuesta ~640 MB)
 FROM node:20-slim AS remotion-bundle
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -6,6 +6,11 @@ RUN npm ci --no-audit --no-fund
 COPY tsconfig.json ./
 COPY remotion ./remotion
 RUN npm run remotion:bundle
+# Visor del editor (@remotion/player): comparte las plantillas de remotion/ y las reglas puras de src/.
+COPY src ./src
+COPY preview ./preview
+COPY scripts ./scripts
+RUN npm run preview:build
 
 # --- Etapa 2: imagen de ejecución
 FROM node:20-slim
@@ -36,6 +41,7 @@ COPY remotion ./remotion
 COPY public ./public
 COPY assets ./assets
 COPY --from=remotion-bundle /app/build/remotion-bundle ./build/remotion-bundle
+COPY --from=remotion-bundle /app/public/preview ./public/preview
 
 ENV NODE_ENV=production
 # Con Remotion se marca la imagen con .env (RENDER_ENGINE=remotion) y el arranque da más heap a Node.

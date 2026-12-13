@@ -13,3 +13,4 @@ build/
 runs/
 bench/*
 !bench/cases.example.json
+public/preview/

@@ -24,6 +24,7 @@
     "src/**/*.ts",
     "scripts/**/*.ts",
     "remotion/**/*.ts",
-    "remotion/**/*.tsx"
+    "remotion/**/*.tsx",
+    "preview/**/*.tsx"
   ]
 }
