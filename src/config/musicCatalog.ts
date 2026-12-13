@@ -89,9 +89,19 @@ export interface ResolvedMusic {
  * 2) otra pista del estilo que sí exista (al azar entre las disponibles, para variar entre reels);
  * 3) assets/music.mp3 con un aviso que dice qué archivo faltaba.
  */
-export function resolveMusicFile(selectedMusicId: string | null | undefined, visualStyle: VisualStyleId): ResolvedMusic {
+export function resolveMusicFile(
+  selectedMusicId: string | null | undefined,
+  visualStyle: VisualStyleId,
+  options: { anyStyle?: boolean } = {},
+): ResolvedMusic {
+  // Elección explícita del editor (fase 3): sin música, o un .mp3 de assets/music/ fuera del catálogo.
+  if (selectedMusicId === NO_MUSIC_ID) return { file: null, trackId: NO_MUSIC_ID, fellBack: false };
+  const loose = looseTrackFile(selectedMusicId);
+  if (loose) return { file: loose, trackId: selectedMusicId!, fellBack: false };
   const chosen = MUSIC_CATALOG.find((t) => t.id === selectedMusicId);
-  if (chosen && chosen.id !== DEFAULT_FALLBACK_ID && chosen.styles.includes(visualStyle) && isTrackAvailable(chosen)) {
+  // En el editor la persona puede elegir una pista de otra familia (anyStyle) o la pista genérica.
+  const styleOk = (t: MusicTrack) => options.anyStyle || (t.id !== DEFAULT_FALLBACK_ID && t.styles.includes(visualStyle));
+  if (chosen && styleOk(chosen) && isTrackAvailable(chosen)) {
     return { file: trackPath(chosen), trackId: chosen.id, fellBack: false };
   }
 
@@ -117,6 +127,49 @@ export function resolveMusicFile(selectedMusicId: string | null | undefined, vis
   }
   console.warn(`[music] No hay ninguna pista disponible (${reason}; tampoco existe assets/music.mp3): el reel saldrá sin música.`);
   return { file: null, trackId: null, fellBack: true };
+}
+
+export const NO_MUSIC_ID = 'none';
+const LOOSE_PREFIX = 'file:';
+
+/** "file:<nombre>.mp3": un .mp3 de assets/music/ que no está en el catálogo (solo el nombre, sin rutas). */
+function looseTrackFile(id: string | null | undefined): string | null {
+  if (!id?.startsWith(LOOSE_PREFIX)) return null;
+  const name = id.slice(LOOSE_PREFIX.length);
+  if (!/^[\w .()-]+\.mp3$/i.test(name) || name !== path.basename(name)) return null;
+  const full = path.join(MUSIC_DIR, name);
+  return existsSync(full) ? full : null;
+}
+
+export interface AvailableTrack {
+  id: string;
+  label: string;
+  styles: string[];
+  mood: string;
+  bpm: number | null;
+}
+
+/** Pistas que se pueden elegir en el editor: las del catálogo en disco, la genérica y los .mp3 sueltos. */
+export function availableTracks(): AvailableTrack[] {
+  const list: AvailableTrack[] = MUSIC_CATALOG.filter((t) => isTrackAvailable(t)).map((t) => ({
+    id: t.id,
+    label: t.id === DEFAULT_FALLBACK_ID ? 'Pista genérica (music.mp3)' : t.id.replace(/_/g, ' '),
+    styles: t.id === DEFAULT_FALLBACK_ID ? [] : t.styles,
+    mood: t.mood,
+    bpm: t.bpm,
+  }));
+  for (const file of uncataloguedTracks()) {
+    list.push({ id: `${LOOSE_PREFIX}${file}`, label: `${file} (sin catalogar)`, styles: [], mood: '', bpm: null });
+  }
+  return list;
+}
+
+/** Ruta del archivo de una pista elegible (para la preescucha), o null si no es elegible. */
+export function availableTrackFile(id: string): string | null {
+  const loose = looseTrackFile(id);
+  if (loose) return loose;
+  const t = MUSIC_CATALOG.find((x) => x.id === id);
+  return t && isTrackAvailable(t) ? trackPath(t) : null;
 }
 
 /** Archivos .mp3 en assets/music/ que no están en el catálogo (para avisar de canciones sin registrar). */

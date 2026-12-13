@@ -16,6 +16,8 @@ export interface BrandConfig {
   /** null = el CTA lo redacta la IA (comportamiento anterior). */
   ctaText: string | null;
   showPrice: boolean;
+  /** Logo también como marca de agua en los clips (true) o solo en la end card (false). */
+  watermark?: boolean;
   /** Colores en el formato que entiende FFmpeg (0xRRGGBB). */
   ffmpeg: { primary: string; accent: string };
   source: 'brand.json' | 'default';

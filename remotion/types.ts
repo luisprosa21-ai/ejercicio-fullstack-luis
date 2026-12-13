@@ -28,6 +28,8 @@ export type ReelBrand = {
   logoUrl: string | null;
   ctaText: string | null;
   showPrice: boolean;
+  /** false: el logo solo aparece en la end card (sin marca de agua en los clips). */
+  watermark?: boolean;
 };
 
 export type ReelProps = {

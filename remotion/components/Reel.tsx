@@ -80,7 +80,7 @@ const PersistentLogo: React.FC<{ props: ReelProps }> = ({ props }) => {
   const frame = useCurrentFrame();
   const start = endCardStart(props);
   const opacity = interpolate(frame, [start - 12, start], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  if (opacity <= 0) return null;
+  if (opacity <= 0 || props.brandConfig.watermark === false) return null;
   return (
     <AbsoluteFill style={{ opacity, pointerEvents: 'none' }}>
       <BrandLogo brand={props.brandConfig} />

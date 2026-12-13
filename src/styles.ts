@@ -312,7 +312,7 @@ function balanceCleanShots(out: SanitizedClip[], style: VisualStyle): void {
   }
 }
 
-export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): SanitizedArt {
+export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[], options: { keepText?: boolean } = {}): SanitizedArt {
   const style = getStyle(art.visual_style);
   const out: SanitizedClip[] = clips.map((clip, i) => ({
     start_sec: clip.start_sec,
@@ -375,10 +375,14 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     afterHook.end_sec = Math.round((afterHook.start_sec + CLEAN_AFTER_HOOK_MAX) * 100) / 100;
   }
 
-  for (const clip of out) {
-    if (clip.text_layout === 'clean_no_text') {
-      clip.caption = '';
-      clip.subtitle_detail = '';
+  // En el editor (keepText) el texto de un plano limpio se conserva para poder volver a mostrarlo; las
+  // plantillas no pintan texto en "clean_no_text", así que no cambia el render.
+  if (!options.keepText) {
+    for (const clip of out) {
+      if (clip.text_layout === 'clean_no_text') {
+        clip.caption = '';
+        clip.subtitle_detail = '';
+      }
     }
   }
 
@@ -387,6 +391,35 @@ export function sanitizeArtDirection(art: ArtDirection, clips: ArtClip[]): Sanit
     hook_variant: isHookVariant(art.hook_variant) ? art.hook_variant : 'full_centered',
     music_mood: isMusicMood(art.music_mood) ? art.music_mood : style.defaultMood,
     clips: out,
+  };
+}
+
+/**
+ * Dirección de arte de un plan editado a mano (fase 3): se respeta el orden, los tiempos, los layouts y
+ * los textos de la persona. Solo se asegura que los valores sean válidos para la familia elegida (una
+ * transición de otra familia pasa a la de esta) y que el primer clip entre en corte.
+ */
+export function manualArtDirection(art: ArtDirection, clips: ArtClip[]): SanitizedArt {
+  const style = getStyle(art.visual_style);
+  return {
+    visual_style: style.id,
+    hook_variant: isHookVariant(art.hook_variant) ? art.hook_variant : 'full_centered',
+    music_mood: isMusicMood(art.music_mood) ? art.music_mood : style.defaultMood,
+    clips: clips.map((clip, i) => ({
+      start_sec: clip.start_sec,
+      end_sec: clip.end_sec,
+      caption: clip.caption ?? '',
+      importance: clip.importance === 'hero' ? 'hero' : 'standard',
+      block: (clip.block ?? '').trim(),
+      room: (clip.room ?? '').trim(),
+      room_type: (clip.room_type ?? '').trim(),
+      continuous_shot: clip.continuous_shot === true,
+      ends_on_turn: false,
+      subtitle_detail: (clip.subtitle_detail ?? '').trim(),
+      transition_in: sanitizeTransition(style, clip.transition_in, i),
+      text_layout: isTextLayout(clip.text_layout) ? clip.text_layout : 'lower_third_left',
+      text_animation: isTextAnimation(clip.text_animation) ? clip.text_animation : style.defaultAnimation,
+    })),
   };
 }
 

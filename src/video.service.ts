@@ -7,7 +7,6 @@ import { defaultBrandConfig, type BrandConfig } from './brand';
 import {
   getStyle,
   gradeFilter,
-  sanitizeArtDirection,
   type ArtClip,
   type ArtDirection,
   type HookVariant,
@@ -18,6 +17,7 @@ import {
 import { OUT_H, OUT_W, buildTextOverlay, escapeFilterValue, toFfmpegPath, wrapText, type Fonts } from './overlays';
 import { FPS, buildTransitionGraph, planTimeline, type TimelineSegment } from './transitions';
 import { resolveMusicFile } from './config/musicCatalog';
+import { editPlan } from './edit';
 import { frameTimestamps, sanitizeClips, type CoverageReport, type InventoryItem } from './clips';
 
 export { wrapText } from './overlays';
@@ -229,6 +229,8 @@ interface RenderContext {
   hookVariant: HookVariant;
   hookTitle: string;
   logo: string | null;
+  /** Logo también como marca de agua en los clips (si no, solo en la end card). */
+  watermark: boolean;
 }
 
 /** Qué texto lleva un clip y cómo entra. El primero muestra el hook según la variante elegida. */
@@ -274,7 +276,8 @@ async function renderClip(videoPath: string, info: VideoInfo, clip: SanitizedCli
   const build = (cinematic: boolean) => {
     const look = cinematic ? `${zoomFilter(durationSec, text?.flash ?? false)},${gradeFilter(ctx.style)}` : ctx.style.grade;
     const parts = [baseVideoFilter(info), `[base]${[look, ...overlay].join(',')}[txt]`];
-    if (ctx.logo) {
+    const clipLogo = ctx.logo && ctx.watermark ? ctx.logo : null;
+    if (clipLogo) {
       parts.push(
         `[1:v]scale=w=${CLIP_LOGO.maxW}:h=${CLIP_LOGO.maxH}:force_original_aspect_ratio=decrease,format=rgba[logo]`,
         `[txt][logo]overlay=x=${CLIP_LOGO.x}:y=${CLIP_LOGO.y}:format=auto[v]`,
@@ -287,7 +290,7 @@ async function renderClip(videoPath: string, info: VideoInfo, clip: SanitizedCli
       '-ss', clip.start_sec.toFixed(3),
       '-t', (durationSec + 0.2).toFixed(3),
       '-i', videoPath,
-      ...(ctx.logo ? ['-i', ctx.logo] : []),
+      ...(clipLogo ? ['-i', clipLogo] : []),
       '-filter_complex', parts.join(';'),
       '-map', '[v]',
       '-an',
@@ -489,19 +492,21 @@ export interface RenderOptions {
   info?: VideoInfo;
   onProgress?: (done: number, total: number) => void;
   brand?: BrandConfig;
+  /** Plan editado por una persona (/api/render): se respeta sin reglas editoriales automáticas. */
+  manual?: boolean;
 }
 
 export async function renderReel(
   videoPath: string,
   plan: RenderPlan,
   outDir: string,
-  { info, onProgress, brand = defaultBrandConfig() }: RenderOptions = {},
+  { info, onProgress, brand = defaultBrandConfig(), manual = false }: RenderOptions = {},
 ): Promise<RenderResult> {
   const videoInfo = info ?? (await probeVideo(videoPath));
   const style = getStyle(plan.visual_style);
-  // El plan se vuelve a sanitizar aquí: el render nunca confía en el origen (IA, demo o tests).
-  const validated = sanitizeClips(plan.clips, videoInfo.duration, { inventory: plan.value_inventory, durations: style.clipDuration });
-  const art = sanitizeArtDirection(plan, validated.clips);
+  // El plan se vuelve a sanitizar aquí: el render nunca confía en el origen (IA, demo o tests). Un plan
+  // editado a mano (manual) conserva las decisiones de la persona; sus límites los validó el servidor.
+  const { art, coverage } = editPlan(plan, videoInfo.duration, manual);
   const ctx: RenderContext = {
     jobDir: outDir,
     fonts: resolveFonts(style),
@@ -511,6 +516,7 @@ export async function renderReel(
     hookTitle: plan.hook_title,
     // Se comprueba otra vez aquí por si el archivo se borró entre la lectura de brand.json y el render.
     logo: brand.logoPath && existsSync(brand.logoPath) ? brand.logoPath : null,
+    watermark: brand.watermark !== false,
   };
   const total = art.clips.length + 2;
 
@@ -531,7 +537,7 @@ export async function renderReel(
   const timeline = planTimeline(segments);
   const finalDuration = timeline.totalFrames / FPS;
   const outputPath = path.join(outDir, 'reel.mp4');
-  const musicPick = resolveMusicFile(plan.selected_music_id, style.id);
+  const musicPick = resolveMusicFile(plan.selected_music_id, style.id, { anyStyle: manual });
   const music = musicPick.file;
   const audioArgs = (musicInput: number) =>
     music
@@ -576,7 +582,7 @@ export async function renderReel(
     outputPath,
     duration: round2(finalDuration),
     clips: art.clips,
-    coverage: validated.coverage,
+    coverage,
     hasMusic: music !== null,
     music: music ? path.relative(ASSETS_DIR, music) : null,
     musicId: musicPick.trackId,

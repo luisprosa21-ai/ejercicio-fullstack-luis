@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import type { BrandConfig } from './brand';
-import { sanitizeClips, type CoverageReport } from './clips';
+import { type CoverageReport } from './clips';
 import { resolveMusicFile } from './config/musicCatalog';
-import { getStyle, sanitizeArtDirection, type SanitizedClip, type VisualStyleId } from './styles';
+import { editPlan } from './edit';
+import { getStyle, type SanitizedClip, type VisualStyleId } from './styles';
 import {
   ASSETS_DIR,
   baseVideoFilter,
@@ -206,7 +207,14 @@ export async function renderReelWithRemotion(
   plan: RenderPlan,
   jobId: string,
   jobDir: string,
-  options: { brand: BrandConfig; port: number; info?: VideoInfo; onProgress?: (fraction: number, step: string) => void },
+  options: {
+    brand: BrandConfig;
+    port: number;
+    info?: VideoInfo;
+    onProgress?: (fraction: number, step: string) => void;
+    /** Plan editado por una persona (/api/render): se respeta sin reglas editoriales automáticas. */
+    manual?: boolean;
+  },
 ): Promise<RemotionRenderResult> {
   const { brand, port, onProgress } = options;
   // Plazo único para todo el render: se comprueba entre fases y cancela Chrome si se agota durante el render.
@@ -220,8 +228,7 @@ export async function renderReelWithRemotion(
   const info = options.info ?? (await probeVideo(videoPath));
   const style = getStyle(plan.visual_style);
   const template = templateFor(style.id);
-  const validated = sanitizeClips(plan.clips, info.duration, { inventory: plan.value_inventory, durations: style.clipDuration });
-  const art = sanitizeArtDirection(plan, validated.clips);
+  const { art, coverage } = editPlan(plan, info.duration, options.manual === true);
   const urls = assetUrls(port);
   const files: string[] = [];
   const timings: Record<string, number> = {};
@@ -250,7 +257,7 @@ export async function renderReelWithRemotion(
     });
   }
 
-  const music = resolveMusicFile(plan.selected_music_id, style.id);
+  const music = resolveMusicFile(plan.selected_music_id, style.id, { anyStyle: options.manual === true });
   // Solo fuentes propias de la agencia (assets/fonts/...): si no hay, cada plantilla usa su pareja tipográfica.
   const fonts = resolveFonts(style);
   const customFont = (file: string) => (path.basename(file) === 'font.ttf' || !file.startsWith(ASSETS_DIR) ? null : urls.staticFile(file));
@@ -264,7 +271,9 @@ export async function renderReelWithRemotion(
       agencyName: brand.agencyName,
       primaryColor: brand.primaryColor,
       accentColor: brand.accentColor,
-      logoUrl: logoUsed ? urls.logo : null,
+      // Logo subido en el editor (carpeta del trabajo) o el de brand.json.
+      logoUrl: logoUsed ? (brand.logoPath!.startsWith(jobDir) ? urls.jobFile(jobId, path.basename(brand.logoPath!)) : urls.logo) : null,
+      watermark: brand.watermark !== false,
       ctaText: brand.ctaText,
       showPrice: brand.showPrice,
     },
@@ -345,7 +354,7 @@ export async function renderReelWithRemotion(
     timings_ms: timings,
     duration: Math.round((computeDurationInFrames(props) / FPS) * 100) / 100,
     clips: art.clips,
-    coverage: validated.coverage,
+    coverage,
     hasMusic: music.file !== null,
     music: music.file ? path.relative(ASSETS_DIR, music.file) : null,
     musicId: music.trackId,
