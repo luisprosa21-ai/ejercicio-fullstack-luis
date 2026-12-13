@@ -137,7 +137,14 @@ export function verifyFacts(ai: PropertyData, note: string): FactCheck {
   }
 
   let wrongLocation: string | null = null;
-  if (ai.location && !fold(note).includes(fold(ai.location))) {
+  // La ubicación se compara por partes: "Vilanova i la Geltrú, Barcelona" cuadra con una nota que dice
+  // "Vilanova i la Geltrú (Barcelona)". Solo cuenta como error si la ciudad principal no está en la nota;
+  // si sobra una parte (p. ej. una provincia que la nota no menciona), se quita esa parte.
+  const locationParts = (ai.location ?? '').split(/[,()/·;]|\s[-–]\s/).map((s) => s.trim()).filter(Boolean);
+  const inNote = locationParts.filter((part) => fold(note).includes(fold(part)));
+  if (ai.location && inNote.length && inNote.length < locationParts.length && fold(note).includes(fold(locationParts[0]))) {
+    property.location = inNote.join(', ');
+  } else if (ai.location && !fold(note).includes(fold(locationParts[0] ?? ai.location))) {
     wrongLocation = ai.location;
     property.location = parsed.location;
     corrections.push(
