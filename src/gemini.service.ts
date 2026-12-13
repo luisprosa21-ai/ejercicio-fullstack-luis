@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { statSync } from 'node:fs';
-import { ApiError, GoogleGenAI, Type, type Schema, type File as GeminiFile } from '@google/genai';
+import { ApiError, GoogleGenAI, ThinkingLevel, Type, type Schema, type File as GeminiFile } from '@google/genai';
 import type { BrandConfig } from './brand';
+import { wrapNote } from './note';
 import type { VisualStyleId } from './styles';
 import {
   AppError,
@@ -180,7 +181,11 @@ export async function analyzePropertyWithGemini(
 
     phase = 'generate';
     stopTicker = startTicker(() => `Analizando el vídeo con Gemini (${model})`, 0.5, 1, onStep, 45);
-    const response = await ai.models.generateContent({
+    const thinking = resolveThinkingLevel();
+    if (thinking.warning) console.warn(`[gemini] ${thinking.warning}`);
+    let thinkingApplied = thinking.name;
+    let thinkingRejected: string | null = null;
+    const request = (level: ThinkingLevel | null) => ai.models.generateContent({
       model,
       contents: [
         {
@@ -188,7 +193,7 @@ export async function analyzePropertyWithGemini(
           parts: [
             // El vídeo va antes del texto, como recomienda Google para entrada multimodal.
             { fileData: { fileUri: active.uri!, mimeType: active.mimeType ?? mimeType }, videoMetadata: { fps: videoFps(videoDuration) } },
-            { text: `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\nNota del inmueble:\n"""\n${propertyInfo}\n"""` },
+            { text: `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\n${wrapNote(propertyInfo)}` },
           ],
         },
       ],
@@ -196,8 +201,20 @@ export async function analyzePropertyWithGemini(
         systemInstruction: buildGeminiPrompt(brand, forcedStyle),
         responseMimeType: 'application/json',
         responseSchema: toGeminiSchema(REEL_SCHEMA),
+        ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}),
       },
     });
+    let response;
+    try {
+      response = await request(thinking.level);
+    } catch (err) {
+      if (!thinking.level || !isThinkingRejection(err)) throw err;
+      // Un nivel no admitido por el modelo no debe tumbar el trabajo: se repite sin nivel.
+      thinkingRejected = thinking.name;
+      thinkingApplied = null;
+      console.warn(`[gemini] ${model} rechazó thinkingLevel=${thinking.name}; se repite con el nivel por defecto.`);
+      response = await request(null);
+    }
 
     stopTicker();
     lap('generate');
@@ -237,7 +254,11 @@ export async function analyzePropertyWithGemini(
           model,
           video_fps: videoFps(videoDuration),
           media_resolution: 'default (no se envía)',
-          thinking_level: 'default (no se envía)',
+          thinking_level: thinkingApplied ?? 'default (no se envía)',
+          ...(thinkingRejected ? { thinking_level_rejected: thinkingRejected } : {}),
+          // Gemini omite cachedContentTokenCount cuando no hay acierto de caché: 0 explícito para comparar.
+          cached_content_tokens: u?.cachedContentTokenCount ?? 0,
+          thoughts_tokens: u?.thoughtsTokenCount ?? 0,
           audio: 'incluido (vídeo original)',
           upload_bytes: statSync(videoPath).size,
           system_prompt_chars: buildGeminiPrompt(brand, forcedStyle).length,
@@ -258,6 +279,34 @@ export async function analyzePropertyWithGemini(
 function byModality(list: Array<{ modality?: string; tokenCount?: number }> | undefined): Record<string, number> | undefined {
   if (!list?.length) return undefined;
   return Object.fromEntries(list.map((d) => [String(d.modality ?? 'UNKNOWN'), d.tokenCount ?? 0]));
+}
+
+/**
+ * Nivel de razonamiento (fase 1). Vacío = no se envía y Gemini usa el suyo (en gemini-3.8-flash, medium).
+ * El razonamiento era > 90 % de los tokens de salida y ~2/3 del tiempo del análisis en la línea base.
+ * "minimal" lo aceptan otros Flash pero gemini-3.8-flash no lo documenta: si la API lo rechaza, se
+ * reintenta sin nivel.
+ */
+const THINKING_LEVELS: Record<string, ThinkingLevel> = {
+  minimal: ThinkingLevel.MINIMAL,
+  low: ThinkingLevel.LOW,
+  medium: ThinkingLevel.MEDIUM,
+  high: ThinkingLevel.HIGH,
+};
+
+export function resolveThinkingLevel(): { level: ThinkingLevel | null; name: string | null; warning: string | null } {
+  const raw = (process.env.GEMINI_THINKING_LEVEL ?? '').trim().toLowerCase();
+  if (!raw) return { level: null, name: null, warning: null };
+  const level = THINKING_LEVELS[raw];
+  if (!level) {
+    return { level: null, name: null, warning: `GEMINI_THINKING_LEVEL="${raw}" no es válido (minimal, low, medium, high o vacío): se usa el nivel por defecto del modelo.` };
+  }
+  return { level, name: raw, warning: null };
+}
+
+/** 400 de Gemini por un nivel de razonamiento que el modelo no admite. */
+function isThinkingRejection(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 400 && /thinking/i.test(err.message ?? '');
 }
 
 function toGeminiError(err: unknown, model: string, phase: 'file' | 'generate'): AppError {

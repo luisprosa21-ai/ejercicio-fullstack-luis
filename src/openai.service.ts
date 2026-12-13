@@ -16,6 +16,8 @@ import {
 import { DEFAULT_FALLBACK_ID, MUSIC_IDS, describeMusicForPrompt } from './config/musicCatalog';
 import { mentionsPrice, sanitizeCopy, sanitizeEndCard } from './copy';
 import { MAX_CLIPS, rejectServiceAreas } from './clips';
+import { figureMismatches, replaceLocation, verifyFacts } from './facts';
+import { NOTE_SECURITY_RULE, wrapNote } from './note';
 import { ROOM_TYPES, isRoomType } from './rooms';
 
 export { mentionsPrice } from './copy';
@@ -36,6 +38,8 @@ export interface PropertyData {
 export interface ReelPlan extends RenderPlan {
   property: PropertyData;
   visual_highlights: string[];
+  /** Avisos de fiabilidad (cifras corregidas con la nota, nota sospechosa...), para el resumen y run.json. */
+  warnings?: string[];
 }
 
 export interface TokenUsage {
@@ -230,7 +234,7 @@ function musicSection(forcedStyle?: VisualStyleId | null): string {
 }
 
 export function buildSystemPrompt(brand?: BrandConfig, forcedStyle?: VisualStyleId | null, base = BASE_PROMPT): string {
-  base = `${base}${musicSection(forcedStyle)}`;
+  base = `${base}${musicSection(forcedStyle)}\n\n${NOTE_SECURITY_RULE}`;
   const rules: string[] = [];
   if (forcedStyle)
     rules.push(`- "visual_style" debe ser EXACTAMENTE "${forcedStyle}" (elegido por el usuario); usa solo las transiciones permitidas para esa familia.`);
@@ -302,7 +306,7 @@ export async function analyzeProperty(
   forcedStyle: VisualStyleId | null = null,
 ): Promise<{ plan: ReelPlan; usage: TokenUsage; trace: AnalysisTrace }> {
   const client = createClient(apiKey, 180_000, 1);
-  const intro = `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\nNota del inmueble:\n"""\n${propertyInfo}\n"""\n\nFotogramas:`;
+  const intro = `Duración total del vídeo: ${videoDuration.toFixed(2)} s.\n\n${wrapNote(propertyInfo)}\n\nFotogramas:`;
   const images = await Promise.all(
     frames.map(async (f, i) => ({
       label: `Fotograma ${i + 1} · t=${f.timestamp.toFixed(1)}s`,
@@ -489,7 +493,7 @@ export function normalizePlan(raw: unknown, options: { briefing?: string } = {})
 
   const rooms = positiveNumber(p.rooms);
   const bathrooms = positiveNumber(p.bathrooms);
-  const property: PropertyData = {
+  let property: PropertyData = {
     type: textOrNull(p.type),
     operation: textOrNull(p.operation),
     price: positiveNumber(p.price),
@@ -499,19 +503,46 @@ export function normalizePlan(raw: unknown, options: { briefing?: string } = {})
     bathrooms: bathrooms === null ? null : Math.round(bathrooms),
   };
 
+  // Contraste con la nota (fase 2): la nota manda en precio, m², habitaciones, baños, ubicación y operación.
+  // Los textos que repiten una cifra o una ciudad equivocadas se corrigen o se quitan.
+  const warnings: string[] = [];
+  let wrongLocation: string | null = null;
+  if (options.briefing) {
+    const check = verifyFacts(property, options.briefing);
+    property = check.property;
+    wrongLocation = check.wrongLocation;
+    warnings.push(...check.corrections.map((c) => `Dato corregido con la nota · ${c}`));
+  }
+  const fixLocation = (s: string) => replaceLocation(s, wrongLocation, property.location);
+  const coherent = (s: string, where: string) => {
+    const bad = figureMismatches(s, property);
+    if (bad.length) warnings.push(`Texto con cifras que no cuadran con la nota (${where}): ${bad.join(', ')}`);
+    return bad.length === 0;
+  };
+  const fixCaption = (s: string, where: string) => {
+    const fixed = fixLocation(s);
+    return coherent(fixed, where) ? fixed : '';
+  };
+  const fixParts = (s: string, where: string) =>
+    fixLocation(s)
+      .split('·')
+      .map((part) => part.trim())
+      .filter((part) => part && coherent(part, where))
+      .join(' · ');
+
   const rawClips = (Array.isArray(r.clips) ? r.clips : [])
     .filter((c: unknown) => c && typeof c === 'object')
     .map((c: Record<string, unknown>) => ({
       start_sec: Number(c.start_sec),
       end_sec: Number(c.end_sec),
-      caption: text(c.caption, 60),
+      caption: fixCaption(text(c.caption, 60), 'título de clip'),
       importance: c.importance === 'hero' ? 'hero' : 'standard',
       block: text(c.block, 40),
       room: text(c.room, 40),
       room_type: isRoomType(c.room_type) ? c.room_type : '',
       continuous_shot: c.continuous_shot === true,
       ends_on_turn: c.ends_on_turn === true,
-      subtitle_detail: text(c.subtitle_detail, 40),
+      subtitle_detail: fixParts(text(c.subtitle_detail, 40), 'subtítulo de clip'),
       transition_in: text(c.transition_in, 20),
       text_layout: text(c.text_layout, 20),
       text_animation: text(c.text_animation, 20),
@@ -537,14 +568,18 @@ export function normalizePlan(raw: unknown, options: { briefing?: string } = {})
 
   const valueInventory = gate.inventory;
   const copy = sanitizeCopy(
-    { hook_title: text(r.hook_title, 80) || fallbackHeadline || 'Descubre este inmueble', clips: art.clips },
+    { hook_title: fixCaption(text(r.hook_title, 80), 'hook') || fallbackHeadline || 'Descubre este inmueble', clips: art.clips },
     { price: property.price, visible: valueInventory.map((v: { item: string }) => v.item) },
   );
   const selectedMusicId = typeof r.selected_music_id === 'string' && MUSIC_IDS.includes(r.selected_music_id) ? r.selected_music_id : '';
   const closing = sanitizeEndCard(
     {
-      headline: text(endCard.headline, 60) || fallbackHeadline || 'Tu próximo hogar',
-      details_line: safeDetailsLine(text(endCard.details_line, 120), property),
+      headline: fixCaption(text(endCard.headline, 60), 'titular de cierre') || fallbackHeadline || 'Tu próximo hogar',
+      // Si la línea de datos de la IA contradice la nota, se rehace entera con los datos verificados.
+      details_line: (() => {
+        const line = fixLocation(text(endCard.details_line, 120));
+        return coherent(line, 'línea de datos') ? safeDetailsLine(line, property) : buildDetailsLine(property);
+      })(),
       cta: text(endCard.cta, 40) || 'Pide información por DM',
     },
     copy.clips,
@@ -566,6 +601,7 @@ export function normalizePlan(raw: unknown, options: { briefing?: string } = {})
     hook_title: copy.hook_title,
     clips: closing.clips,
     end_card: closing.end_card,
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
