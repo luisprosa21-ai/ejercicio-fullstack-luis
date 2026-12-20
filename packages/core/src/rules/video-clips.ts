@@ -1,14 +1,15 @@
 import type { PlanVideoClip } from '../schemas/reel-plan.js';
 import type { StyleSpec } from '../styles.js';
 import { MAX_CLIPS, MAX_TOTAL_SEC } from '../timeline.js';
-import { fold, limitWords } from './text.js';
+import { fold } from './text.js';
 
 /** Constantes editoriales deterministas preservadas de v1. */
 export const VIDEO_RULES = {
   tailGuardSec: 0.75,
   turnTrimSec: 0.4,
   maxOverlapSec: 0.3,
-  minClipSec: 1.5,
+  /** Mínimo técnico duro: por debajo el clip se descarta (nunca se alarga). */
+  minClipSec: 1.2,
   mergeGapSec: 1.2,
   jumpCutGapSec: 3,
   sameRoomMaxSec: 5.5,
@@ -130,20 +131,16 @@ export function sanitizeVideoClips(
   // 1. Rango, giros y duración por estilo.
   let clips: PlanVideoClip[] = [];
   drafts.forEach((d, i) => {
-    let start = Math.max(0, Math.min(d.startSec, d.endSec));
+    const start = Math.max(0, Math.min(d.startSec, d.endSec));
     let end = Math.min(durationSec, Math.max(d.startSec, d.endSec));
     if (start >= durationSec - R.tailGuardSec) {
       warnings.push(`clip ${i}: descartado por empezar al final del bruto`);
       return;
     }
-    if (d.endsOnTurn) {
-      end -= R.turnTrimSec;
-      if (end - start < style.clipDuration.min) start = Math.max(0, end - style.clipDuration.min);
-    }
+    // Nunca se inventa metraje: solo se recorta (giro final, tope de estilo).
+    if (d.endsOnTurn) end -= R.turnTrimSec;
     const max = maxFor(d, clips.length, style);
     if (end - start > max) end = start + max;
-    if (end - start < style.clipDuration.min)
-      end = Math.min(durationSec, start + style.clipDuration.min);
     if (end - start < R.minClipSec) {
       warnings.push(`clip ${i}: descartado por durar menos de ${R.minClipSec} s`);
       return;
@@ -223,7 +220,7 @@ export function sanitizeVideoClips(
     }
   }
 
-  // 6. Rescate de atractivos `hero` del inventario omitidos.
+  // 6. Atractivos `hero` del inventario sin clip: solo se avisa (sin clips sintéticos).
   for (const inv of ctx.inventory) {
     if (!inv.hero) continue;
     const covered = clips.some(
@@ -231,33 +228,7 @@ export function sanitizeVideoClips(
         inv.atSec >= c.startSec - R.coverToleranceSec &&
         inv.atSec <= c.endSec + R.coverToleranceSec,
     );
-    if (covered || inv.atSec >= durationSec - R.tailGuardSec) continue;
-    const len = style.clipDuration.min;
-    const start = round2(Math.max(0, Math.min(inv.atSec - len / 2, durationSec - len)));
-    const rescued: PlanVideoClip = {
-      kind: 'video',
-      startSec: start,
-      endSec: round2(Math.min(durationSec, start + len)),
-      importance: 'hero',
-      room: limitWords(inv.item, 4).slice(0, 40),
-      roomType: 'other',
-      transitionIn: style.defaultTransition,
-      textLayout: style.layoutCycle[clips.length % style.layoutCycle.length]!,
-      textAnimation: style.defaultAnimation,
-      title: limitWords(inv.item, 5).slice(0, 60),
-      subtitle: '',
-    };
-    let at = clips.length;
-    let best = Number.POSITIVE_INFINITY;
-    clips.forEach((c, i) => {
-      const d = inv.atSec - c.endSec;
-      if (i > 0 && d >= 0 && d < best) {
-        best = d;
-        at = i + 1;
-      }
-    });
-    clips.splice(at, 0, rescued);
-    warnings.push(`rescatado atractivo hero "${inv.item}" en ${inv.atSec}s`);
+    if (!covered) warnings.push(`atractivo hero "${inv.item}" (${inv.atSec}s) sin clip en el plan`);
   }
 
   // 7. Tope de clips y de duración total.

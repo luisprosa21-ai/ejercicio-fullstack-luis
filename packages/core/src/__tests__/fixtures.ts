@@ -48,7 +48,7 @@ export function videoAiPlan(overrides: Partial<AiVideoPlan> = {}): AiVideoPlan {
       clip(10, 13, 'cocina', 'kitchen', 'Cocina abierta'),
       clip(18, 21, 'dormitorio principal', 'bedroom', 'Dormitorio en suite'),
       clip(25, 28, 'baño', 'bathroom', 'Baño reformado'),
-      clip(30, 33, 'pasillo', 'other', 'Pasillo amplio'),
+      clip(30, 33, 'rellano', 'other', 'Rellano amplio'),
     ],
     endCard: { headline: 'Tu casa en Valencia', detailsLine: 'sin dato', cta: 'Escríbenos' },
     ...overrides,

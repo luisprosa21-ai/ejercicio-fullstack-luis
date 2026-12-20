@@ -48,6 +48,27 @@ describe('copy', () => {
     expect(cleanLabel('120 m² de luz', 5, ctx)).toEqual({ text: '120 m² de luz', reason: null });
     expect(cleanLabel('Desde 245.000', 5, ctx).reason).toMatch(/precio/);
   });
+  it('figureMismatches acepta cifras parciales coherentes', () => {
+    const house = { areaM2: 110, bathrooms: 2, rooms: 4 };
+    expect(figureMismatches('Terraza de 25 m²', house)).toEqual([]);
+    expect(figureMismatches('Suite con un baño', house)).toEqual([]);
+    expect(figureMismatches('Terraza de 140 m²', house)).toEqual(['140 m²']);
+    expect(figureMismatches('Casa de 90 m²', house)).toEqual(['90 m²']);
+    expect(figureMismatches('2 baños y 3 habitaciones', house)).toEqual(['3 habitaciones']);
+  });
+  it('isPortalCliche solo veta spam inequívoco', () => {
+    const ctx = { facts, evidence: '' };
+    expect(cleanLabel('Llame ya', 5, ctx).reason).toMatch(/cliché/);
+    expect(cleanLabel('No te lo pierdas', 5, ctx).reason).toMatch(/cliché/);
+    expect(cleanLabel('Vistas inmejorables', 5, ctx).reason).toBeNull();
+    expect(cleanLabel('Cocina a estrenar', 5, ctx).reason).toBeNull();
+  });
+  it('acepta sinónimos de garaje presentes en la evidencia', () => {
+    const ctx = { facts, evidence: 'garaje privado' };
+    expect(cleanLabel('Parking con portón', 5, ctx).reason).toBeNull();
+    expect(cleanLabel('Aparcamiento propio', 5, ctx).reason).toBeNull();
+    expect(cleanLabel('Con trastero', 5, ctx).reason).toMatch(/trastero/);
+  });
   it('figureMismatches acepta cifras correctas', () => {
     expect(figureMismatches('3 habitaciones y 95 m2', facts)).toEqual([]);
   });
@@ -64,13 +85,19 @@ describe('copy', () => {
 });
 
 describe('Quality Gate de zonas de servicio', () => {
-  it('rechaza pasillos salvo que la nota los mencione', () => {
-    expect(isRejectedServiceArea('Pasillo', false, '')).toBe(true);
-    expect(isRejectedServiceArea('Pasillo', false, 'amplio pasillo distribuidor')).toBe(false);
+  it('veta solo zonas técnicas o comunes, salvo que la nota las mencione', () => {
+    expect(isRejectedServiceArea('Rellano', false, '')).toBe(true);
+    expect(isRejectedServiceArea('Cuarto de contadores', false, '')).toBe(true);
+    expect(isRejectedServiceArea('Escalera comunitaria', false, '')).toBe(true);
+    expect(isRejectedServiceArea('Rellano', false, 'rellano privado de diseño')).toBe(false);
   });
-  it('excepción hero para galería acristalada', () => {
-    expect(isRejectedServiceArea('Galería acristalada', true, '')).toBe(false);
-    expect(isRejectedServiceArea('Galería acristalada', false, '')).toBe(true);
+  it('deja pasar pasillos, galerías o garajes privados', () => {
+    expect(isRejectedServiceArea('Pasillo', false, '')).toBe(false);
+    expect(isRejectedServiceArea('Garaje privado', false, '')).toBe(false);
+    expect(isRejectedServiceArea('Galería', false, '')).toBe(false);
+  });
+  it('nunca veta un clip que la IA marca como hero', () => {
+    expect(isRejectedServiceArea('Rellano con vistas', true, '')).toBe(false);
   });
 });
 
@@ -125,7 +152,7 @@ describe('sanitizeVideoClips', () => {
     );
     expect(clips[1]!.endSec).toBe(12.1);
   });
-  it('aplica topes por estancia (1 cocina) y rescata atractivos hero', () => {
+  it('aplica topes por estancia (1 cocina) y avisa de atractivos hero sin clip', () => {
     const { clips, warnings } = sanitizeVideoClips(
       [
         vclip({ startSec: 0, endSec: 3 }),
@@ -140,10 +167,36 @@ describe('sanitizeVideoClips', () => {
       },
     );
     expect(clips.filter((c) => c.roomType === 'kitchen')).toHaveLength(1);
-    expect(clips.some((c) => c.title === 'terraza con vistas' && c.importance === 'hero')).toBe(
-      true,
+    expect(clips).toHaveLength(3);
+    expect(clips.some((c) => c.title === 'terraza con vistas')).toBe(false);
+    expect(warnings).toContain('atractivo hero "terraza con vistas" (60s) sin clip en el plan');
+  });
+  it('no inventa metraje: un clip corto no se alarga y por debajo de 1,2 s se descarta', () => {
+    const { clips, warnings } = sanitizeVideoClips(
+      [
+        vclip({ startSec: 0, endSec: 3 }),
+        // 1,6 s < clipDuration.min (2,0 s) de warm_minimal: se respeta tal cual.
+        vclip({ startSec: 10, endSec: 11.6, room: 'cocina', roomType: 'kitchen' }),
+        // 1,0 s: por debajo del mínimo técnico, se descarta.
+        vclip({ startSec: 20, endSec: 21, room: 'baño', roomType: 'bathroom' }),
+        // Termina en giro: se recorta 0,4 s y no se compensa moviendo el inicio.
+        vclip({
+          startSec: 30,
+          endSec: 32,
+          room: 'dormitorio',
+          roomType: 'bedroom',
+          endsOnTurn: true,
+        }),
+      ],
+      { durationSec: 40, style, inventory: [] },
     );
-    expect(warnings.some((w) => w.includes('rescatado'))).toBe(true);
+    expect(clips.find((c) => c.room === 'cocina')).toMatchObject({ startSec: 10, endSec: 11.6 });
+    expect(clips.some((c) => c.room === 'baño')).toBe(false);
+    expect(warnings.some((w) => w.includes('menos de 1.2 s'))).toBe(true);
+    expect(clips.find((c) => c.room === 'dormitorio')).toMatchObject({
+      startSec: 30,
+      endSec: 31.6,
+    });
   });
   it('respeta MAX_CLIPS y la duración total', () => {
     const drafts = Array.from({ length: 20 }, (_, i) =>
@@ -213,15 +266,26 @@ describe('sanitizePhotoClips', () => {
     title: '',
     subtitle: '',
   });
-  it('descarta índices inválidos y repetidos, acota duraciones y alterna Ken Burns', () => {
-    const { clips } = sanitizePhotoClips([p(0), p(1), p(1), p(7)], {
+  it('descarta índices inválidos y repetidos, acota duraciones y avisa del hero sin clip', () => {
+    const { clips, warnings } = sanitizePhotoClips([p(0), p(1), p(1), p(2), p(7)], {
       photoCount: 5,
       style: STYLES.urban_dynamic,
       inventory: [{ item: 'vistas', photoIndex: 3, hero: true }],
     });
-    expect(clips.map((c) => c.photoIndex)).toEqual([0, 1, 3]);
+    expect(clips.map((c) => c.photoIndex)).toEqual([0, 1, 2]);
     expect(clips.every((c) => c.durationSec <= 2.8)).toBe(true);
-    expect(clips[0]!.kenBurns).not.toBe(clips[1]!.kenBurns);
+    expect(warnings).toContain('foto hero 3 ("vistas") sin clip en el plan');
+  });
+  it('Ken Burns: permite 2 iguales seguidos y alterna zoom al tercero sin forzar paneos', () => {
+    const ctx = { photoCount: 8, style: STYLES.urban_dynamic, inventory: [] };
+    const zooms = sanitizePhotoClips([p(0), p(1), p(2), p(3)], ctx).clips.map((c) => c.kenBurns);
+    expect(zooms).toEqual(['zoom_in', 'zoom_in', 'zoom_out', 'zoom_in']);
+    const pans = sanitizePhotoClips(
+      [p(0, 'pan_left'), p(1, 'pan_left'), p(2, 'pan_left'), p(3, 'zoom_out'), p(4, 'zoom_out')],
+      ctx,
+    ).clips.map((c) => c.kenBurns);
+    expect(pans).toEqual(['pan_left', 'pan_left', 'zoom_in', 'zoom_out', 'zoom_out']);
+    expect(pans).not.toContain('pan_up');
   });
 });
 
@@ -239,29 +303,34 @@ describe('applyArtDirection', () => {
     title: 'x',
     subtitle: '',
   }));
-  it('urban_dynamic: máx. 2 slides, nunca seguidas, hook en corte', () => {
-    const { clips: out } = applyArtDirection(clips, STYLES.urban_dynamic);
+  it('solo fuerza el contrato: hook en corte y con texto', () => {
+    const input = clips.map((c, i) =>
+      i === 0 ? { ...c, textLayout: 'clean_no_text' as const } : c,
+    );
+    const { clips: out } = applyArtDirection(input, STYLES.urban_dynamic);
     expect(out[0]!.transitionIn).toBe('cut');
-    expect(out.filter((c) => c.transitionIn !== 'cut')).toHaveLength(2);
-    out.forEach((c, i) => {
-      if (i > 0 && c.transitionIn !== 'cut') expect(out[i - 1]!.transitionIn).toBe('cut');
-    });
+    expect(out[0]!.textLayout).not.toBe('clean_no_text');
   });
-  it('garantiza planos limpios, sin tres layouts iguales y conserva textos', () => {
-    const { clips: out } = applyArtDirection(clips, STYLES.urban_dynamic);
-    const clean = out.filter((c) => c.textLayout === 'clean_no_text');
-    expect(clean.length).toBe(2);
-    expect(clean.every((c) => c.title === 'x')).toBe(true);
-    for (let i = 2; i < out.length; i++) {
-      expect(
-        new Set([out[i]!.textLayout, out[i - 1]!.textLayout, out[i - 2]!.textLayout]).size,
-      ).toBeGreaterThan(1);
-    }
+  it('respeta transiciones, layouts y planos limpios de la IA (sin cuotas ni swaps)', () => {
+    const input = clips.map((c, i) => ({
+      ...c,
+      transitionIn: (['slide', 'wipe', 'fade'] as const)[i % 3]!,
+      textLayout: i === 2 || i === 3 ? ('clean_no_text' as const) : c.textLayout,
+    }));
+    const { clips: out, warnings } = applyArtDirection(input, STYLES.urban_dynamic);
+    expect(out.slice(1)).toEqual(input.slice(1));
+    expect(out.every((c) => c.title === 'x')).toBe(true);
+    expect(warnings).toEqual([]);
   });
-  it('warm_minimal fuerza lower_third_left en el hook y sustituye transiciones no permitidas', () => {
+  it('warm_minimal ya no sobrescribe el layout del hook', () => {
     const { clips: out } = applyArtDirection(clips, STYLES.warm_minimal);
-    expect(out[0]!.textLayout).toBe('lower_third_left');
-    expect(out.slice(1).every((c) => c.transitionIn === 'fade')).toBe(true);
+    expect(out[0]!.textLayout).toBe('top_badge');
+  });
+  it('sustituye una transición fuera del vocabulario de Remotion', () => {
+    const bad = clips.map((c, i) => (i === 1 ? { ...c, transitionIn: 'zoom' as never } : c));
+    const { clips: out, warnings } = applyArtDirection(bad, STYLES.warm_minimal);
+    expect(out[1]!.transitionIn).toBe(STYLES.warm_minimal.defaultTransition);
+    expect(warnings.some((w) => w.includes('no soportada'))).toBe(true);
   });
 });
 

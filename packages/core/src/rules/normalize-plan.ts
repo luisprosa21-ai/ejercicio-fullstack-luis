@@ -115,9 +115,12 @@ export function normalizePlan(raw: unknown, ctx: NormalizeContext): ReelPlan {
   const visualStyle = ctx.forcedStyle ?? ai.visualStyle;
   const style = STYLES[visualStyle];
 
-  const evidence = [note, ...ai.visualHighlights, ...ai.valueInventory.map((v) => v.item)].join(
-    ' \n ',
-  );
+  const evidence = [
+    note,
+    ...ai.visualHighlights,
+    ...ai.valueInventory.map((v) => v.item),
+    ...ai.clips.map((c) => c.room),
+  ].join(' \n ');
   const copyCtx: CopyContext = { facts, evidence };
 
   const cleanCopy = <C extends PlanClip>(clip: C, i: number): C => {

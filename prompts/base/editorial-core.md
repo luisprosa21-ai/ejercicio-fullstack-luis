@@ -5,9 +5,11 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 
 ## Narrativa
 
-- El primer clip es el **hook**: el plano más atractivo del inmueble (vistas, luz, salón principal o exterior).
-  Debe enganchar en el primer segundo. Su texto es `hookTitle` (máximo 4 palabras).
-- Después, un recorrido lógico: zonas de día → cocina → dormitorios → baños → exteriores o extras.
+- El primer clip es el **hook**: tiene que detener el scroll en el primer segundo, ya sea con el plano más
+  espectacular o con una apertura fluida con movimiento (p. ej. cruzar una puerta hacia un exterior amplio).
+  Su texto es `hookTitle` (máximo 4 palabras).
+- Después, construye el arco narrativo que mejor cuente ESTE inmueble, con sentido espacial: que el espectador
+  entienda cómo se conectan los espacios. No hay un orden fijo de estancias.
 - Cierra con el atractivo más memorable que no se haya usado en el hook.
 - Objetivo de duración del cuerpo: 20–25 s. Nunca más de 38 s ni más de 12 clips.
 
@@ -31,8 +33,8 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 - Respeta los rangos de duración de clip del estilo.
 - Como máximo 5,5 s acumulados seguidos en la misma estancia.
 - El salón-comedor no debe superar el 30 % del metraje.
-- Varía `textLayout`: nunca tres iguales seguidos y nunca dos `clean_no_text` seguidos.
-- Incluye 1–3 planos limpios (`clean_no_text`) para dejar respirar la imagen, preferiblemente sobre un `hero`.
+- Elige `textLayout` por la imagen: coloca el rótulo donde no tape el punto focal y varíalo para dar ritmo.
+- Usa `clean_no_text` cuando la imagen hable por sí sola, alternándolo con planos rotulados para dar respiro.
 
 ## Copy
 

@@ -26,15 +26,12 @@ export function mentionsPrice(text: string, price?: number | null): boolean {
   return hasValidPrice(price) && mentionsPriceFigure(text, price);
 }
 
+/** Veto duro solo para spam inequívoco; el resto del tono lo guía el prompt. */
 const PORTAL_PATTERNS = [
   /oportunidad [uú]nica/i,
   /no te lo pierdas/i,
   /ocasi[oó]n [uú]nica/i,
   /\bchollo\b/i,
-  /inmejorable/i,
-  /para entrar a vivir/i,
-  /luminoso y espacioso/i,
-  /a estrenar/i,
   /\bllame ya\b/i,
 ];
 export function isPortalCliche(text: string): boolean {
@@ -42,13 +39,28 @@ export function isPortalCliche(text: string): boolean {
 }
 
 /** Atributos que no deben mencionarse si no constan como visibles o en la nota. */
-const OFF_CAMERA = ['parking', 'garaje', 'trastero', 'jardin', 'ascensor', 'piscina', 'terraza'];
+const OFF_CAMERA: readonly (readonly string[])[] = [
+  ['garaje', 'parking', 'aparcamiento'],
+  ['trastero'],
+  ['jardin'],
+  ['ascensor'],
+  ['piscina'],
+  ['terraza'],
+];
 
 function offCameraMention(text: string, evidence: string): string | null {
   const f = fold(text);
   const e = fold(evidence);
-  return OFF_CAMERA.find((term) => f.includes(term) && !e.includes(term)) ?? null;
+  for (const synonyms of OFF_CAMERA) {
+    const term = synonyms.find((t) => f.includes(t));
+    if (term && !synonyms.some((t) => e.includes(t))) return term;
+  }
+  return null;
 }
+
+/** Palabras que indican que la cifra describe una parte del inmueble, no el total. */
+const PART_WORDS =
+  /\b(?:terraza|jardin|patio|balcon|porche|salon|comedor|cocina|dormitorio|habitacion|suite|bano|aseo|vestidor|estudio|despacho|garaje|trastero|planta|piscina|solarium|buhardilla|sotano)/;
 
 const FIGURE_RE =
   /(\d[\d.,]*|un|una|dos|tres|cuatro|cinco|seis)\s*(m2|m²|metros|habs?\b|habitaci[oó]n(?:es)?|dormitorios?|baños?)/giu;
@@ -56,6 +68,8 @@ const FIGURE_RE =
 /** Cifras con unidad que contradicen los datos resueltos del inmueble. */
 export function figureMismatches(text: string, facts: PropertyFacts): string[] {
   const out: string[] = [];
+  // Contexto sin las propias cifras: "2 baños y 3 habitaciones" no es una cifra parcial.
+  const partial = PART_WORDS.test(fold(text.replace(FIGURE_RE, ' ')));
   for (const m of text.matchAll(FIGURE_RE)) {
     const unit = fold(m[2] ?? '');
     const n = unit.startsWith('m') ? parseSpanishNumber(m[1] ?? '') : parseCount(m[1] ?? '');
@@ -65,7 +79,12 @@ export function figureMismatches(text: string, facts: PropertyFacts): string[] {
       : unit.startsWith('ba')
         ? facts.bathrooms
         : facts.rooms;
-    if (expected === undefined || Math.abs(expected - n) > 0.5) out.push(m[0]);
+    if (expected === undefined) {
+      out.push(m[0]);
+      continue;
+    }
+    // Cifra parcial ("Terraza de 25 m²", "Suite con un baño"): basta con que no supere el total.
+    if (partial ? n > expected + 0.5 : Math.abs(expected - n) > 0.5) out.push(m[0]);
   }
   return out;
 }

@@ -28,10 +28,41 @@ describe('normalizePlan (vídeo)', () => {
     expect(plan.endCard.detailsLine).toBe('3 hab · 2 baños · 95 m² · 245.000 €');
     expect(plan.musicId).toBe('warm_soft_piano');
   });
-  it('aplica el Quality Gate (pasillo) y rescata el hero del inventario', () => {
-    expect(plan.clips.some((c) => c.room === 'pasillo')).toBe(false);
-    expect(plan.clips.some((c) => c.title === 'terraza con vistas')).toBe(true);
+  it('aplica el Quality Gate (rellano) y avisa del hero sin clip sin inventar uno', () => {
+    expect(plan.clips.some((c) => c.room === 'rellano')).toBe(false);
     expect(plan.warnings.some((w) => w.includes('Quality Gate'))).toBe(true);
+    expect(plan.clips.some((c) => c.title === 'terraza con vistas')).toBe(false);
+    expect(plan.warnings).toContain(
+      'atractivo hero "terraza con vistas" (40s) sin clip en el plan',
+    );
+  });
+  it('acepta garaje/parking si un clip de la IA lo muestra (sinónimos en la evidencia)', () => {
+    const base = videoAiPlan();
+    const p = normalizePlan(
+      videoAiPlan({
+        clips: [
+          ...base.clips.slice(0, 4),
+          {
+            ...base.clips[1]!,
+            startSec: 40,
+            endSec: 43,
+            room: 'garaje privado',
+            roomType: 'other',
+            title: 'Parking con portón',
+          },
+        ],
+      }),
+      {
+        mediaKind: 'video',
+        durationSec: 60,
+        facts: {},
+        note: NOTE,
+        brandKit: DEFAULT_BRAND_KIT,
+        forcedStyle: null,
+        availableMusicIds: music,
+      },
+    );
+    expect(p.clips.some((c) => c.title === 'Parking con portón')).toBe(true);
   });
   it('fuerza estilo y oculta precio si la marca lo pide', () => {
     const p = normalizePlan(videoAiPlan(), {
@@ -97,7 +128,8 @@ describe('normalizePlan (fotos) + planToProps', () => {
     availableMusicIds: new Set(),
   });
   it('sanea el lote y descarta precio inexistente', () => {
-    expect(plan.clips.map((c) => (c.kind === 'photo' ? c.photoIndex : -1))).toEqual([0, 1, 2, 4]);
+    expect(plan.clips.map((c) => (c.kind === 'photo' ? c.photoIndex : -1))).toEqual([0, 1, 2]);
+    expect(plan.warnings).toContain('foto hero 4 ("terraza panorámica") sin clip en el plan');
     expect(plan.showPrice).toBe(false);
     expect(plan.endCard.headline).toBe('Ático único');
     expect(plan.musicId).toBe('none');

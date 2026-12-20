@@ -2,7 +2,6 @@ import type { PlanPhotoClip } from '../schemas/reel-plan.js';
 import type { StyleSpec } from '../styles.js';
 import { MAX_CLIPS, MAX_TOTAL_SEC } from '../timeline.js';
 import { KEN_BURNS } from '../vocab.js';
-import { limitWords } from './text.js';
 
 export interface InventoryPhoto {
   item: string;
@@ -64,13 +63,10 @@ export function sanitizePhotoClips(
     clips.push({ ...d, durationSec: clampDuration(d.durationSec, clips.length, style) });
   }
 
-  // Rescate de fotos hero no usadas.
+  // Fotos hero del inventario sin clip: solo se avisa (sin clips sintéticos).
   for (const inv of ctx.inventory) {
     if (!inv.hero || used.has(inv.photoIndex) || inv.photoIndex >= photoCount) continue;
-    used.add(inv.photoIndex);
-    const rescued = blankClip(inv.photoIndex, clips.length, style);
-    clips.push({ ...rescued, importance: 'hero', title: limitWords(inv.item, 5).slice(0, 60) });
-    warnings.push(`rescatada foto hero ${inv.photoIndex} ("${inv.item}")`);
+    warnings.push(`foto hero ${inv.photoIndex} ("${inv.item}") sin clip en el plan`);
   }
 
   // Fallback: todas las fotos en orden.
@@ -88,13 +84,12 @@ export function sanitizePhotoClips(
     clips.splice(idx > 0 ? idx : clips.length - 1, 1);
   }
 
-  // Ken Burns: nunca el mismo movimiento dos veces seguidas.
-  for (let i = 1; i < clips.length; i++) {
-    const prev = clips[i - 1]!;
+  // Ken Burns: hasta 2 movimientos iguales seguidos; al 3.º se alterna con un zoom
+  // (seguro en cualquier encuadre; nunca se fuerza un paneo).
+  for (let i = 2; i < clips.length; i++) {
     const c = clips[i]!;
-    if (c.kenBurns === prev.kenBurns) {
-      const next = KEN_BURNS[(KEN_BURNS.indexOf(c.kenBurns) + 1) % KEN_BURNS.length]!;
-      clips[i] = { ...c, kenBurns: next };
+    if (c.kenBurns === clips[i - 1]!.kenBurns && c.kenBurns === clips[i - 2]!.kenBurns) {
+      clips[i] = { ...c, kenBurns: c.kenBurns === 'zoom_in' ? 'zoom_out' : 'zoom_in' };
     }
   }
   return { clips, warnings };
