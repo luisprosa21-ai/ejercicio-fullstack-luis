@@ -4,8 +4,13 @@ import {
   MUSIC_CATALOG,
   PlanValidationError,
   STYLES,
+  aiPhotoPlanSchema,
+  aiVideoPlanSchema,
+  applyReviewPatches,
   findTrack,
   normalizePlan,
+  projectPlanForReview,
+  reviewResultSchema,
   planToProps,
   propsDurationInFrames,
   type BrandKit,
@@ -15,7 +20,7 @@ import {
   type ReelPlan,
 } from '@reels/core';
 import type { Job, Repository } from '@reels/db';
-import { buildPrompt } from '@reels/prompts';
+import { buildPrompt, buildReviewPrompt } from '@reels/prompts';
 import { copyFile, mkdir, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -46,6 +51,8 @@ export interface PipelineDeps {
   /** Raíz de almacenamiento compartida con la API. */
   storageDir: string;
   musicDir: string;
+  /** Segunda pasada de crítica editorial (`reviewPlan`). Desactivada si se omite. */
+  review?: { enabled: boolean; timeoutMs: number };
   /** Publica progreso (BullMQ → SSE). */
   report?: (event: ProgressEvent) => Promise<void> | void;
   log?: (message: string) => void;
@@ -190,11 +197,12 @@ export async function runReelJob(
       plan: ai.raw,
       promptVersion: prompt.version,
       model: ai.model,
+      usage: ai.usage ?? null,
     });
 
     // 3) Plan determinista
     await stage('plan');
-    const plan: ReelPlan = normalizePlan(ai.raw, {
+    const normalized: ReelPlan = normalizePlan(ai.raw, {
       mediaKind: media.kind,
       ...(probed
         ? { durationSec: probed.durationSec }
@@ -205,13 +213,70 @@ export async function runReelJob(
       forcedStyle,
       availableMusicIds: music,
     });
-    warnings.push(...plan.warnings);
+    warnings.push(...normalized.warnings);
     await repo.plans.append(jobId, {
       source: 'normalized',
-      plan,
+      plan: normalized,
       promptVersion: prompt.version,
       model: ai.model,
     });
+
+    // 3b) Revisión editorial (pasada 2, solo texto). Fail-open: ante cualquier fallo se
+    //     sigue con el plan normalizado y queda un aviso.
+    let plan: ReelPlan = normalized;
+    const review = deps.planner.review?.bind(deps.planner);
+    if (deps.review?.enabled && review) {
+      await stage('plan', STAGE_PROGRESS.plan + 0.02, 'revisión editorial');
+      const aiParsed = (media.kind === 'video' ? aiVideoPlanSchema : aiPhotoPlanSchema).safeParse(
+        ai.raw,
+      );
+      const heroItems = aiParsed.success
+        ? aiParsed.data.valueInventory.filter((v) => v.hero).map((v) => v.item)
+        : [];
+      const reviewPrompt = buildReviewPrompt(projectPlanForReview(normalized, { heroItems }));
+      const timeout = AbortSignal.timeout(deps.review.timeoutMs);
+      const reviewSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      try {
+        const res = await Promise.race([
+          review({ prompt: reviewPrompt, signal: reviewSignal }),
+          new Promise<never>((_, reject) =>
+            reviewSignal.addEventListener('abort', () =>
+              reject(new AiError('AI_TIMEOUT', 'la revisión superó el tiempo máximo')),
+            ),
+          ),
+        ]);
+        await repo.plans.append(jobId, {
+          source: 'review_raw',
+          plan: res.raw,
+          promptVersion: reviewPrompt.version,
+          model: res.model,
+          usage: res.usage ?? null,
+        });
+        const parsed = reviewResultSchema.safeParse(res.raw);
+        if (!parsed.success) {
+          warnings.push('revisión editorial descartada: respuesta fuera de esquema');
+        } else {
+          const out = applyReviewPatches(normalized, parsed.data, {
+            note: job.input.note,
+            heroItems,
+          });
+          warnings.push(...out.applied, ...out.warnings);
+          if (out.applied.length > 0) {
+            plan = out.plan;
+            await repo.plans.append(jobId, {
+              source: 'reviewed',
+              plan,
+              promptVersion: reviewPrompt.version,
+              model: res.model,
+            });
+          }
+        }
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        const { code, message } = classifyError(err);
+        warnings.push(`revisión editorial omitida (${code}): ${message}`);
+      }
+    }
 
     // 4) Preparación de assets (FFmpeg toolkit)
     await stage('prepare');

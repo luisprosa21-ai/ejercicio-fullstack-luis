@@ -201,6 +201,103 @@ describe.runIf(hasFfmpeg)('pipeline (FFmpeg real, renderer simulado)', () => {
     expect(existsSync(join(storage, 'jobs', job.id, 'work', 'photo_0.jpg'))).toBe(true);
   });
 
+  const videoMedia = (): MediaSource => ({
+    kind: 'video',
+    video: { path: video, originalName: 'tour.mp4', mimeType: 'video/mp4', sizeBytes: 1 },
+  });
+
+  it('revisión: aplica un reorder, versiona review_raw/reviewed y renderiza el plan revisado', async () => {
+    const repo = createMemoryRepository();
+    const job = await setup(videoMedia(), repo);
+    const base = createFixturePlanner();
+    let seen: { clips: { i: number }[] } | null = null;
+    const planner: Planner = {
+      generate: (req) => base.generate(req),
+      async review({ prompt }) {
+        seen = JSON.parse(prompt.user) as { clips: { i: number }[] };
+        const order = seen.clips.map((c) => c.i);
+        [order[0], order[1]] = [order[1]!, order[0]!];
+        return {
+          raw: { approved: false, patches: [{ op: 'reorder', order }] },
+          model: 'fake-review',
+          usage: { promptTokens: 300, outputTokens: 20, thoughtsTokens: 0, totalTokens: 320 },
+        };
+      },
+    };
+    const renderer = ffmpegFakeRenderer();
+    await runReelJob(job.id, {
+      repo,
+      planner,
+      renderer,
+      storageDir: storage,
+      musicDir: MUSIC_DIR,
+      review: { enabled: true, timeoutMs: 5000 },
+    });
+    const done = (await repo.jobs.get(job.id))!;
+    expect(done.status).toBe('done');
+    const plans = await repo.plans.list(job.id);
+    expect(plans.map((p) => p.source)).toEqual(['ai_raw', 'normalized', 'review_raw', 'reviewed']);
+    expect(plans[2]!.usage).toMatchObject({ totalTokens: 320 });
+    const normalized = reelPlanSchema.parse(plans[1]!.plan);
+    const reviewed = reelPlanSchema.parse(plans[3]!.plan);
+    expect(reviewed.clips[0]!.room).toBe(normalized.clips[1]!.room);
+    expect(reviewed.hookTitle).not.toBe(normalized.hookTitle);
+    const props = renderer.props[0] as {
+      clips: { transitionIn: string; transitionInFrames: number; title: string }[];
+    };
+    expect(props.clips[0]).toMatchObject({ transitionIn: 'cut', transitionInFrames: 0 });
+    expect(props.clips[0]!.title).toBe(reviewed.hookTitle);
+    expect(done.warnings.some((w) => w.startsWith('revisión: nuevo orden'))).toBe(true);
+    expect(seen).not.toBeNull();
+  });
+
+  it('revisión fail-open: un error de la pasada 2 no rompe el job y deja aviso', async () => {
+    const repo = createMemoryRepository();
+    const job = await setup(videoMedia(), repo);
+    const base = createFixturePlanner();
+    const planner: Planner = {
+      generate: (req) => base.generate(req),
+      review: () => Promise.reject(new AiError('AI_TRUNCATED', 'cortada')),
+    };
+    await runReelJob(job.id, {
+      repo,
+      planner,
+      renderer: ffmpegFakeRenderer(),
+      storageDir: storage,
+      musicDir: MUSIC_DIR,
+      review: { enabled: true, timeoutMs: 5000 },
+    });
+    const done = (await repo.jobs.get(job.id))!;
+    expect(done.status).toBe('done');
+    expect(done.warnings).toContain('revisión editorial omitida (AI_TRUNCATED): cortada');
+    expect((await repo.plans.list(job.id)).map((p) => p.source)).toEqual(['ai_raw', 'normalized']);
+  });
+
+  it('revisión fail-open: timeout y respuesta fuera de esquema', async () => {
+    const base = createFixturePlanner();
+    for (const [review, expected] of [
+      [() => new Promise<never>(() => undefined), 'revisión editorial omitida (AI_TIMEOUT)'],
+      [
+        async () => ({ raw: { approved: 'quizá' }, model: 'x' }),
+        'revisión editorial descartada: respuesta fuera de esquema',
+      ],
+    ] as const) {
+      const repo = createMemoryRepository();
+      const job = await setup(videoMedia(), repo);
+      await runReelJob(job.id, {
+        repo,
+        planner: { generate: (req) => base.generate(req), review },
+        renderer: ffmpegFakeRenderer(),
+        storageDir: storage,
+        musicDir: MUSIC_DIR,
+        review: { enabled: true, timeoutMs: 200 },
+      });
+      const done = (await repo.jobs.get(job.id))!;
+      expect(done.status).toBe('done');
+      expect(done.warnings.some((w) => w.startsWith(expected))).toBe(true);
+    }
+  });
+
   it('un fallo de IA deja el job en failed con su código real', async () => {
     const repo = createMemoryRepository();
     const job = await setup(

@@ -1,4 +1,4 @@
-import type { BrandKit, JobRequest, MediaSource } from '@reels/core';
+import type { BrandKit, JobRequest, MediaSource, TokenUsage } from '@reels/core';
 import { JOB_STAGES, JOB_STATUSES } from '@reels/core';
 import { sql } from 'drizzle-orm';
 import {
@@ -15,7 +15,11 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-export const PLAN_SOURCES = ['ai_raw', 'normalized', 'edited'] as const;
+/**
+ * `ai_raw`: salida de la pasada 1. `normalized`: plan determinista. `review_raw`: respuesta de la
+ * revisión editorial (pasada 2). `reviewed`: plan con los parches de la revisión aplicados.
+ */
+export const PLAN_SOURCES = ['ai_raw', 'normalized', 'review_raw', 'reviewed', 'edited'] as const;
 export type PlanSource = (typeof PLAN_SOURCES)[number];
 
 export const jobStatusEnum = pgEnum('job_status', JOB_STATUSES);
@@ -95,6 +99,8 @@ export const planVersions = pgTable(
     plan: jsonb('plan').$type<unknown>().notNull(),
     promptVersion: text('prompt_version'),
     model: text('model'),
+    /** Consumo de tokens de la llamada a la IA que produjo esta versión (si aplica). */
+    usage: jsonb('usage').$type<TokenUsage>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('plan_versions_job_version').on(t.jobId, t.version)],

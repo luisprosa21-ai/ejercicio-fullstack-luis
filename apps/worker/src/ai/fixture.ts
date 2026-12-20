@@ -87,5 +87,9 @@ export function createFixturePlanner(): Planner {
       };
       return { raw: plan, model: 'fixture' };
     },
+    /** Revisión sin IA: siempre aprueba (no altera el plan). */
+    async review(): Promise<PlanResponse> {
+      return { raw: { approved: true }, model: 'fixture' };
+    },
   };
 }

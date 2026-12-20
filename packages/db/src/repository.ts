@@ -1,4 +1,11 @@
-import type { BrandKit, JobRequest, JobStage, JobStatus, MediaSource } from '@reels/core';
+import type {
+  BrandKit,
+  JobRequest,
+  JobStage,
+  JobStatus,
+  MediaSource,
+  TokenUsage,
+} from '@reels/core';
 import type { JobErrorInfo, PlanSource } from './schema.js';
 
 export interface Tenant {
@@ -65,6 +72,7 @@ export interface PlanVersion {
   plan: unknown;
   promptVersion: string | null;
   model: string | null;
+  usage: TokenUsage | null;
   createdAt: Date;
 }
 
@@ -73,6 +81,7 @@ export interface NewPlanVersion {
   plan: unknown;
   promptVersion?: string | null;
   model?: string | null;
+  usage?: TokenUsage | null;
 }
 
 /** Puerto de persistencia: API y worker dependen de esta interfaz, no de Drizzle. */

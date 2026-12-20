@@ -63,7 +63,19 @@ leyendo `QueueEvents` de BullMQ, y el estado persistente vive en la tabla `jobs`
 - `ReelProps` (`schemas/reel-props.ts`): props de la composición Remotion `Reel`.
 - `ProgressEvent`: contrato de progreso compartido entre worker, BullMQ y SSE.
 
-Flujo de transformación: `AiPlan --normalizePlan()--> ReelPlan --planToProps()--> ReelProps`.
+Flujo de transformación: `AiPlan --normalizePlan()--> ReelPlan [--reviewPlan--> ReelPlan] --planToProps()--> ReelProps`.
+
+**Revisión editorial (pasada 2, `reviewPlan`).** Tras normalizar, el worker envía a Gemini solo texto: la vista
+compacta `projectPlanForReview()` (estilo, datos, highlights, atractivos `hero` y por clip `i`, `room`, `dur`,
+`hero`, `text`, `title`, `subtitle`) con el system `prompts/base/review.md`. La respuesta es un delta
+(`ReviewResult`: `approved` + hasta 3 parches `reorder` | `trim` | `editCopy`) con `responseJsonSchema` desde Zod,
+`maxOutputTokens` 512 y razonamiento mínimo. `applyReviewPatches()` (core) los aplica de forma determinista con los
+mismos guardarraíles de la pasada 1: `editCopy` pasa `cleanLabel`, `trim` solo recorta (≥ 1,2 s), `reorder` exige
+una permutación completa, un hook con rótulo y sin rachas ni jump cuts; tras reordenar, el hook entra en `cut`,
+toma su rótulo como `hookTitle`, se recorta a `hookMaxSec` y se vuelve a resolver `hookVariant`. Es fail-open:
+error, timeout, JSON cortado (`AI_TRUNCATED`) o fuera de esquema dejan el plan normalizado y un aviso.
+Se versiona como `review_raw` (respuesta) y `reviewed` (plan con parches); `usage` guarda los tokens de cada pasada.
+Variables: `REVIEW_ENABLED`, `GEMINI_REVIEW_MODEL`, `REVIEW_MAX_OUTPUT_TOKENS`, `REVIEW_TIMEOUT_MS`.
 
 ## 4. BrandKit y estilos
 

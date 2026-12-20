@@ -3,6 +3,7 @@ import {
   type MediaKind,
   type MusicTrack,
   type PropertyFacts,
+  type ReviewView,
   type StyleId,
   formatPrice,
   hasValidPrice,
@@ -132,6 +133,18 @@ export function buildPrompt(input: PromptInput): BuiltPrompt {
   return {
     system: buildSystemPrompt(input.media.kind, input.style),
     user: buildUserPrompt(input),
+    version: PROMPT_VERSION,
+  };
+}
+
+/**
+ * Prompt de la segunda pasada (`reviewPlan`): system estático mínimo y user con la vista
+ * compacta del plan en JSON de una línea (sin vídeo ni imágenes).
+ */
+export function buildReviewPrompt(view: ReviewView): BuiltPrompt {
+  return {
+    system: readLayer(PROMPT_FILES.base.review),
+    user: JSON.stringify(view),
     version: PROMPT_VERSION,
   };
 }

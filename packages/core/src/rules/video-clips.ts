@@ -76,7 +76,8 @@ function clearOverlaps(c: PlanVideoClip, accepted: readonly PlanVideoClip[]): bo
   return dur(c) >= minClipSec;
 }
 
-function roomKey(c: PlanVideoClip): string {
+/** Clave de estancia (tipo + nombre normalizado) para rachas y jump cuts. */
+export function roomKey(c: Pick<PlanVideoClip, 'roomType' | 'room'>): string {
   return `${c.roomType}:${fold(c.room)}`;
 }
 

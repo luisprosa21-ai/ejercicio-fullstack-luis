@@ -17,6 +17,7 @@ Estado de cada entregable. Se marca `[x]` solo con `pnpm check` en verde.
 - [x] `apps/worker`: cliente Gemini (Files API para vídeo, multimodal para fotos) y orquestación BullMQ
 - [x] `apps/api`: Fastify REST + multipart + SSE de progreso
 - [x] Prueba E2E real: subida → cola → plan → render Remotion → loudnorm → auditoría → descarga
+- [x] Revisión editorial ligera (`reviewPlan`, pasada 2 solo texto) con parches deterministas y fail-open
 
 ### Verificación E2E (20/12/2026)
 

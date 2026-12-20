@@ -7,6 +7,7 @@ export const PROMPT_FILES = {
     photos: 'base/photos.md',
     editorialCore: 'base/editorial-core.md',
     security: 'base/security.md',
+    review: 'base/review.md',
   },
   styles: {
     editorial_luxury: 'styles/editorial-luxury.md',
@@ -18,7 +19,9 @@ export const PROMPT_FILES = {
 
 export function readLayer(relativePath: string): string {
   // Normaliza CRLF → LF: la huella y el prompt deben ser idénticos en Windows y Linux.
-  return readFileSync(new URL(relativePath, import.meta.url), 'utf8').replace(/\r\n?/g, '\n').trim();
+  return readFileSync(new URL(relativePath, import.meta.url), 'utf8')
+    .replace(/\r\n?/g, '\n')
+    .trim();
 }
 
 export function allLayerPaths(): string[] {

@@ -22,6 +22,8 @@ const planner =
         thinkingLevel: env.GEMINI_THINKING_LEVEL,
         videoFps: env.GEMINI_VIDEO_FPS,
         fileTimeoutMs: env.GEMINI_FILE_TIMEOUT_MS,
+        reviewModel: env.GEMINI_REVIEW_MODEL,
+        reviewMaxOutputTokens: env.REVIEW_MAX_OUTPUT_TOKENS,
       });
 const renderer = createRemotionRenderer({
   browserExecutable: env.REMOTION_BROWSER_EXECUTABLE,
@@ -41,6 +43,7 @@ const worker = new Worker(
         renderer,
         storageDir: env.STORAGE_DIR,
         musicDir: env.MUSIC_DIR,
+        review: { enabled: env.REVIEW_ENABLED, timeoutMs: env.REVIEW_TIMEOUT_MS },
         report: (event) => job.updateProgress(progressEventSchema.parse(event)),
         log: (m) => console.log(m),
       },

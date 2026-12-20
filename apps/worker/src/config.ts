@@ -27,6 +27,14 @@ export const workerEnvSchema = z
     GEMINI_THINKING_LEVEL: z.preprocess(empty, z.enum(THINKING_LEVELS).optional()),
     GEMINI_VIDEO_FPS: z.preprocess(empty, z.coerce.number().positive().max(24).optional()),
     GEMINI_FILE_TIMEOUT_MS: z.coerce.number().int().positive().default(180_000),
+    /** Segunda pasada de crítica editorial (solo texto). Fail-open: nunca rompe el job. */
+    REVIEW_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((v) => v === 'true'),
+    GEMINI_REVIEW_MODEL: z.preprocess(empty, z.string().optional()),
+    REVIEW_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(4096).default(512),
+    REVIEW_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
     REMOTION_BROWSER_EXECUTABLE: z.preprocess(empty, z.string().optional()),
     REMOTION_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
     RENDER_TIMEOUT_MS: z.coerce.number().int().min(30_000).default(600_000),

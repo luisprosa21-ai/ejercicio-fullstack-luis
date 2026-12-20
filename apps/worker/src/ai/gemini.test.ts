@@ -2,13 +2,18 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createGeminiPlanner, videoFps, type GeminiClient } from './gemini.js';
+import { createGeminiPlanner, videoFps, type GeminiClient, type GeminiResponse } from './gemini.js';
 import { AiError } from './planner.js';
 
 const prompt = { system: 'SYS', user: 'USER', version: '2.0.0' };
 
 function fakeClient(
-  overrides: Partial<{ states: string[]; text: string; failThinking: boolean }> = {},
+  overrides: Partial<{
+    states: string[];
+    text: string;
+    failThinking: boolean;
+    response: GeminiResponse;
+  }> = {},
 ) {
   const calls: { method: string; arg: unknown }[] = [];
   const states = [...(overrides.states ?? ['PROCESSING', 'ACTIVE'])];
@@ -43,7 +48,7 @@ function fakeClient(
         if (overrides.failThinking && 'thinkingConfig' in p.config) {
           throw Object.assign(new Error('400 thinking_level is not supported'), { status: 400 });
         }
-        return { text: overrides.text ?? '{"ok":true}' };
+        return overrides.response ?? { text: overrides.text ?? '{"ok":true}' };
       },
     },
   };
@@ -132,6 +137,72 @@ describe('createGeminiPlanner', () => {
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(AiError);
     expect((err as AiError).code).toBe('AI_INVALID_JSON');
+  });
+
+  it('devuelve el consumo de tokens de usageMetadata', async () => {
+    const { client } = fakeClient({
+      response: {
+        text: '{"ok":true}',
+        usageMetadata: {
+          promptTokenCount: 9000,
+          candidatesTokenCount: 800,
+          thoughtsTokenCount: 1200,
+          totalTokenCount: 11000,
+        },
+      },
+    });
+    const res = await createGeminiPlanner({ model: 'm', client }).generate({
+      media: { kind: 'photos', photos: [] },
+      prompt,
+    });
+    expect(res.usage).toEqual({
+      promptTokens: 9000,
+      outputTokens: 800,
+      thoughtsTokens: 1200,
+      totalTokens: 11000,
+    });
+  });
+
+  it('revisión: solo texto, schema delta, maxOutputTokens 512 y thinking mínimo', async () => {
+    const { client, calls } = fakeClient({
+      response: {
+        text: '{"approved":true}',
+        usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 10, totalTokenCount: 410 },
+      },
+    });
+    const planner = createGeminiPlanner({ model: 'm', reviewModel: 'm-lite', client });
+    const res = await planner.review!({ prompt: { system: 'REV', user: '{}', version: '2.3.0' } });
+    expect(res).toEqual({
+      raw: { approved: true },
+      model: 'm-lite',
+      usage: { promptTokens: 400, outputTokens: 10, thoughtsTokens: 0, totalTokens: 410 },
+    });
+    const gen = calls.find((c) => c.method === 'generate')!.arg as {
+      model: string;
+      contents: { parts: Record<string, unknown>[] }[];
+      config: Record<string, unknown>;
+    };
+    expect(gen.model).toBe('m-lite');
+    expect(gen.contents[0]!.parts).toEqual([{ text: '{}' }]);
+    expect(gen.config).toMatchObject({
+      systemInstruction: 'REV',
+      maxOutputTokens: 512,
+      thinkingConfig: { thinkingLevel: 'MINIMAL' },
+    });
+    expect((gen.config.responseJsonSchema as { properties: object }).properties).toHaveProperty(
+      'patches',
+    );
+    expect(calls.some((c) => c.method === 'upload')).toBe(false);
+  });
+
+  it('revisión cortada por maxOutputTokens produce AI_TRUNCATED', async () => {
+    const { client } = fakeClient({
+      response: { text: '{"approved":fa', candidates: [{ finishReason: 'MAX_TOKENS' }] },
+    });
+    const err = await createGeminiPlanner({ model: 'm', client }).review!({
+      prompt: { system: 'S', user: '{}', version: 'x' },
+    }).catch((e: unknown) => e);
+    expect((err as AiError).code).toBe('AI_TRUNCATED');
   });
 
   it('fps de muestreo según duración', () => {

@@ -105,6 +105,7 @@ export function createDrizzleRepository(db: Database): Repository {
             plan: input.plan,
             promptVersion: input.promptVersion ?? null,
             model: input.model ?? null,
+            usage: input.usage ?? null,
           })
           .returning();
         return toPlan(row!);

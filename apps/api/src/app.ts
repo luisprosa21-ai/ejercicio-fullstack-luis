@@ -264,10 +264,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get('/v1/jobs/:id/plan', async (req) => {
     const job = await loadJob(req.params);
-    const plan = await deps.repo.plans.latest(job.id, 'normalized');
+    // El plan que se renderiza: el revisado (pasada 2) si la revisión aplicó parches.
+    const plan =
+      (await deps.repo.plans.latest(job.id, 'reviewed')) ??
+      (await deps.repo.plans.latest(job.id, 'normalized'));
     if (!plan) throw new HttpError(404, 'NOT_FOUND', 'el plan aún no está disponible');
     return {
       version: plan.version,
+      source: plan.source,
       promptVersion: plan.promptVersion,
       model: plan.model,
       plan: plan.plan,

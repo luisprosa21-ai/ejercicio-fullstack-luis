@@ -1,8 +1,14 @@
 import { GoogleGenAI, ThinkingLevel, type Part } from '@google/genai';
-import { geminiResponseSchema } from '@reels/core';
+import { geminiResponseSchema, reviewResponseSchema, type TokenUsage } from '@reels/core';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { AiError, type PlanRequest, type PlanResponse, type Planner } from './planner.js';
+import {
+  AiError,
+  type PlanRequest,
+  type PlanResponse,
+  type Planner,
+  type ReviewRequest,
+} from './planner.js';
 
 /** Subconjunto del SDK que usamos (permite inyectar un doble en tests). */
 export interface GeminiClient {
@@ -25,7 +31,32 @@ export interface GeminiClient {
       model: string;
       contents: { role: string; parts: Part[] }[];
       config: Record<string, unknown>;
-    }): Promise<{ text?: string | undefined }>;
+    }): Promise<GeminiResponse>;
+  };
+}
+
+/** Lo que leemos de la respuesta de `generateContent`. */
+export interface GeminiResponse {
+  text?: string | undefined;
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+    totalTokenCount?: number;
+  };
+  candidates?: { finishReason?: string }[];
+}
+
+export function toTokenUsage(meta: GeminiResponse['usageMetadata']): TokenUsage | undefined {
+  if (!meta) return undefined;
+  const promptTokens = meta.promptTokenCount ?? 0;
+  const outputTokens = meta.candidatesTokenCount ?? 0;
+  const thoughtsTokens = meta.thoughtsTokenCount ?? 0;
+  return {
+    promptTokens,
+    outputTokens,
+    thoughtsTokens,
+    totalTokens: meta.totalTokenCount ?? promptTokens + outputTokens + thoughtsTokens,
   };
 }
 
@@ -40,6 +71,10 @@ export interface GeminiOptions {
   videoFps?: number | undefined;
   fileTimeoutMs?: number;
   pollIntervalMs?: number;
+  /** Modelo de la revisión editorial (pasada 2); por defecto el mismo que la pasada 1. */
+  reviewModel?: string | undefined;
+  /** Tope de salida de la revisión (los tokens de razonamiento cuentan dentro). */
+  reviewMaxOutputTokens?: number;
   client?: GeminiClient;
 }
 
@@ -89,27 +124,22 @@ export function createGeminiPlanner(opts: GeminiOptions): Planner {
     }
   }
 
-  async function generate(parts: Part[], req: PlanRequest): Promise<string> {
-    const baseConfig: Record<string, unknown> = {
-      systemInstruction: req.prompt.system,
-      responseMimeType: 'application/json',
-      responseJsonSchema: geminiResponseSchema(req.media.kind),
-    };
-    const call = (config: Record<string, unknown>) =>
-      client.models.generateContent({
-        model: opts.model,
-        contents: [{ role: 'user', parts }],
-        config,
-      });
+  async function call(
+    model: string,
+    parts: Part[],
+    baseConfig: Record<string, unknown>,
+    thinkingLevel: ThinkingLevelName | undefined,
+  ): Promise<GeminiResponse> {
+    const run = (config: Record<string, unknown>) =>
+      client.models.generateContent({ model, contents: [{ role: 'user', parts }], config });
     try {
-      const config = opts.thinkingLevel
-        ? { ...baseConfig, thinkingConfig: { thinkingLevel: THINKING[opts.thinkingLevel] } }
+      const config = thinkingLevel
+        ? { ...baseConfig, thinkingConfig: { thinkingLevel: THINKING[thinkingLevel] } }
         : baseConfig;
       try {
-        return (await call(config)).text ?? '';
+        return await run(config);
       } catch (err) {
-        if (opts.thinkingLevel && isThinkingRejection(err))
-          return (await call(baseConfig)).text ?? '';
+        if (thinkingLevel && isThinkingRejection(err)) return await run(baseConfig);
         throw err;
       }
     } catch (err) {
@@ -120,9 +150,33 @@ export function createGeminiPlanner(opts: GeminiOptions): Planner {
     }
   }
 
+  function generate(parts: Part[], req: PlanRequest): Promise<GeminiResponse> {
+    return call(
+      opts.model,
+      parts,
+      {
+        systemInstruction: req.prompt.system,
+        responseMimeType: 'application/json',
+        responseJsonSchema: geminiResponseSchema(req.media.kind),
+      },
+      opts.thinkingLevel,
+    );
+  }
+
+  function parseJson(res: GeminiResponse, model: string): PlanResponse {
+    const text = res.text ?? '';
+    if (!text.trim()) throw new AiError('AI_EMPTY', 'Gemini devolvió una respuesta vacía');
+    const usage = toTokenUsage(res.usageMetadata);
+    try {
+      return { raw: JSON.parse(text) as unknown, model, ...(usage ? { usage } : {}) };
+    } catch (err) {
+      throw new AiError('AI_INVALID_JSON', 'Gemini devolvió JSON inválido', { cause: err });
+    }
+  }
+
   return {
     async generate(req: PlanRequest): Promise<PlanResponse> {
-      let text: string;
+      let res: GeminiResponse;
       if (req.media.kind === 'video') {
         const uploaded = await client.files.upload({
           file: req.media.path,
@@ -132,7 +186,7 @@ export function createGeminiPlanner(opts: GeminiOptions): Planner {
           throw new AiError('AI_FILE_FAILED', 'La subida a Gemini no devolvió nombre de fichero');
         try {
           const file = await waitUntilActive(uploaded.name, req.signal);
-          text = await generate(
+          res = await generate(
             [
               {
                 fileData: {
@@ -160,14 +214,34 @@ export function createGeminiPlanner(opts: GeminiOptions): Planner {
           });
         }
         parts.push({ text: req.prompt.user });
-        text = await generate(parts, req);
+        res = await generate(parts, req);
       }
-      if (!text.trim()) throw new AiError('AI_EMPTY', 'Gemini devolvió una respuesta vacía');
-      try {
-        return { raw: JSON.parse(text) as unknown, model: opts.model };
-      } catch (err) {
-        throw new AiError('AI_INVALID_JSON', 'Gemini devolvió JSON inválido', { cause: err });
+      return parseJson(res, opts.model);
+    },
+
+    /**
+     * Pasada 2: solo texto (vista compacta del plan), salida delta con schema Zod,
+     * razonamiento mínimo y `maxOutputTokens` acotado. Una respuesta cortada por el tope
+     * se rechaza (AI_TRUNCATED) para que el pipeline siga con el plan original.
+     */
+    async review(req: ReviewRequest): Promise<PlanResponse> {
+      const model = opts.reviewModel ?? opts.model;
+      const res = await call(
+        model,
+        [{ text: req.prompt.user }],
+        {
+          systemInstruction: req.prompt.system,
+          responseMimeType: 'application/json',
+          responseJsonSchema: reviewResponseSchema(),
+          maxOutputTokens: opts.reviewMaxOutputTokens ?? 512,
+          ...(req.signal ? { abortSignal: req.signal } : {}),
+        },
+        'minimal',
+      );
+      if (res.candidates?.[0]?.finishReason === 'MAX_TOKENS') {
+        throw new AiError('AI_TRUNCATED', 'La revisión superó maxOutputTokens');
       }
+      return parseJson(res, model);
     },
   };
 }
