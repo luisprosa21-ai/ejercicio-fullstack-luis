@@ -111,11 +111,47 @@ en una pasada a 360 px. Los constructores de argumentos son funciones puras con 
 - `jobs`: estado, etapa, progreso, `input` (JobRequest), `media` (MediaSource), salida, avisos y error.
 - `plan_versions`: historial inmutable de planes por job (`ai_raw`, `normalized`, `edited`), con `prompt_version` y `model`.
 
-## 8. Dependencias
+## 8. API HTTP (`apps/api`)
 
-Solo las especificadas para v2, más las imprescindibles que se justifican aquí:
+| Método y ruta                                              | Descripción                                                                                                                |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `POST /v1/jobs`                                            | `multipart/form-data`: campo `payload` (JSON `JobRequest`) + `video` (1) **o** `photos` (3–30). Responde `202` con el job. |
+| `GET /v1/jobs/:id`                                         | Estado, etapa, progreso, avisos, error tipado, auditoría y enlaces.                                                        |
+| `GET /v1/jobs/:id/events`                                  | SSE: `progress` (estado inicial + eventos en vivo), `done` o `failed` y cierre. Latido cada 15 s.                          |
+| `GET /v1/jobs/:id/plan`                                    | Último `ReelPlan` normalizado con `promptVersion` y `model`.                                                               |
+| `GET /v1/jobs/:id/video`                                   | MP4 final con soporte `Range`; `?download=1` lo sirve como adjunto.                                                        |
+| `POST /v1/tenants` · `POST/GET /v1/tenants/:id/brand-kits` | Alta de clientes y de `BrandKit` validados (WCAG).                                                                         |
 
-| Paquete                                                                                                                  | Dónde | Justificación                                          |
-| ------------------------------------------------------------------------------------------------------------------------ | ----- | ------------------------------------------------------ |
-| `zod`                                                                                                                    | core  | Contratos (fuente única), `z.toJSONSchema` para Gemini |
-| `typescript`, `vitest`, `eslint`, `typescript-eslint`, `@eslint/js`, `eslint-config-prettier`, `prettier`, `@types/node` | raíz  | Tooling exigido                                        |
+El tipo real de cada fichero se detecta por firma binaria, nunca por la extensión ni el `Content-Type` del cliente.
+Si `APP_API_KEY` está definida, `/v1/*` exige `X-API-Key` o `Authorization: Bearer`.
+
+## 9. Ejecución y almacenamiento
+
+- API y worker comparten `STORAGE_DIR` (disco compartido o volumen). Las rutas relativas se resuelven desde la raíz
+  del monorepo. Estructura: `jobs/<id>/input/` (subidas), `jobs/<id>/work/` (clips, fotos, música, render intermedio),
+  `jobs/<id>/proxy.mp4` y `jobs/<id>/reel.mp4`.
+- Remotion carga los assets desde un servidor HTTP de solo lectura en `127.0.0.1` (puerto efímero por render).
+  El bundle se compila una vez por proceso del worker.
+- `AI_PROVIDER=fixture` activa un planner determinista **sin IA** para tests y pruebas locales sin clave.
+  No es un proveedor alternativo: el esquema de entorno lo prohíbe con `NODE_ENV=production`.
+
+## 10. Dependencias
+
+Solo las especificadas para v2 más las imprescindibles, justificadas aquí:
+
+| Paquete                                                                                                               | Dónde             | Justificación                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zod`                                                                                                                 | core, api, worker | Contratos (fuente única), `z.toJSONSchema` para Gemini, validación de entorno                                                                         |
+| `@google/genai`                                                                                                       | worker            | Gemini nativo (Files API + multimodal)                                                                                                                |
+| `remotion`, `@remotion/transitions`, `react`, `react-dom`                                                             | remotion          | Composición y transiciones `fade`/`slide`/`wipe`                                                                                                      |
+| `@remotion/bundler`, `@remotion/renderer`                                                                             | worker            | Bundle y render en servidor                                                                                                                           |
+| `@remotion/fonts` + `@fontsource/*` (8 familias)                                                                      | remotion          | Fuentes OFL **autoalojadas** (como en v1): render determinista y sin red. Se descartó `@remotion/google-fonts` porque descarga fuentes en cada render |
+| `@remotion/cli` (dev)                                                                                                 | remotion          | Remotion Studio para diseñar plantillas                                                                                                               |
+| `fastify`, `@fastify/multipart`                                                                                       | api               | HTTP y subida multipart en streaming                                                                                                                  |
+| `bullmq`                                                                                                              | api, worker       | Cola persistente en Redis y eventos de progreso (`QueueEvents`)                                                                                       |
+| `drizzle-orm`, `postgres`                                                                                             | db                | ORM y driver PostgreSQL (postgres.js, sin dependencias nativas)                                                                                       |
+| `drizzle-kit` (dev)                                                                                                   | db                | Generación de migraciones SQL                                                                                                                         |
+| `tsx` (dev)                                                                                                           | raíz              | Ejecutar las apps TypeScript sin paso de build (igual que v1)                                                                                         |
+| `typescript`, `vitest`, `eslint`, `typescript-eslint`, `@eslint/js`, `eslint-config-prettier`, `prettier`, `@types/*` | raíz y paquetes   | Tooling exigido                                                                                                                                       |
+
+`typescript` se fija en `~6.0` porque `typescript-eslint` aún no soporta TypeScript 7.
