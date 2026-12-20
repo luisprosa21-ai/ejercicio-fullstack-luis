@@ -1,0 +1,41 @@
+import { z } from 'zod';
+import { THINKING_LEVELS } from './ai/gemini.js';
+
+const empty = (v: unknown) => (v === '' ? undefined : v);
+
+/** Configuración del worker validada con Zod (falla al arrancar si es inválida). */
+export const workerEnvSchema = z
+  .object({
+    NODE_ENV: z.string().default('development'),
+    DATABASE_URL: z.string().min(1),
+    REDIS_URL: z.string().default('redis://localhost:6379'),
+    STORAGE_DIR: z.string().default('./storage'),
+    MUSIC_DIR: z.string().default('./assets/music'),
+    AI_PROVIDER: z.enum(['gemini', 'fixture']).default('gemini'),
+    GEMINI_API_KEY: z.preprocess(empty, z.string().optional()),
+    GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
+    GEMINI_THINKING_LEVEL: z.preprocess(empty, z.enum(THINKING_LEVELS).optional()),
+    GEMINI_VIDEO_FPS: z.preprocess(empty, z.coerce.number().positive().max(24).optional()),
+    GEMINI_FILE_TIMEOUT_MS: z.coerce.number().int().positive().default(180_000),
+    REMOTION_BROWSER_EXECUTABLE: z.preprocess(empty, z.string().optional()),
+    REMOTION_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),
+    RENDER_TIMEOUT_MS: z.coerce.number().int().min(30_000).default(600_000),
+    WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  })
+  .superRefine((env, ctx) => {
+    if (env.AI_PROVIDER === 'gemini' && !env.GEMINI_API_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GEMINI_API_KEY'],
+        message: 'Obligatoria con AI_PROVIDER=gemini',
+      });
+    }
+    if (env.AI_PROVIDER === 'fixture' && env.NODE_ENV === 'production') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_PROVIDER'],
+        message: 'El planner fixture no está permitido en producción',
+      });
+    }
+  });
+export type WorkerEnv = z.infer<typeof workerEnvSchema>;

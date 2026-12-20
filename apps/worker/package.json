@@ -16,6 +16,7 @@
     "@reels/remotion": "workspace:*",
     "@remotion/bundler": "4.0.550",
     "@remotion/renderer": "4.0.550",
-    "bullmq": "^5.81.6"
+    "bullmq": "^5.81.6",
+    "zod": "^4.6.7"
   }
 }
