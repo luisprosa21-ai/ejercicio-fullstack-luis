@@ -73,7 +73,10 @@ export interface GeminiOptions {
   pollIntervalMs?: number;
   /** Modelo de la revisión editorial (pasada 2); por defecto el mismo que la pasada 1. */
   reviewModel?: string | undefined;
-  /** Tope de salida de la revisión (los tokens de razonamiento cuentan dentro). */
+  /**
+   * Tope de salida de la revisión. Los tokens de razonamiento cuentan dentro: con un modelo que
+   * no admite `minimal`, `low` gasta ~800 tokens pensando, así que 512 cortaría la respuesta.
+   */
   reviewMaxOutputTokens?: number;
   client?: GeminiClient;
 }
@@ -106,6 +109,8 @@ export function createGeminiPlanner(opts: GeminiOptions): Planner {
     opts.client ?? (new GoogleGenAI({ apiKey: opts.apiKey ?? '' }) as unknown as GeminiClient);
   const fileTimeoutMs = opts.fileTimeoutMs ?? 180_000;
   const pollIntervalMs = opts.pollIntervalMs ?? 2000;
+  /** Niveles de thinking que cada modelo ya ha rechazado (evita repetir el 400). */
+  const rejectedLevels = new Set<string>();
 
   async function waitUntilActive(name: string, signal?: AbortSignal) {
     const deadline = Date.now() + fileTimeoutMs;
@@ -130,18 +135,32 @@ export function createGeminiPlanner(opts: GeminiOptions): Planner {
     baseConfig: Record<string, unknown>,
     thinkingLevel: ThinkingLevelName | undefined,
   ): Promise<GeminiResponse> {
-    const run = (config: Record<string, unknown>) =>
-      client.models.generateContent({ model, contents: [{ role: 'user', parts }], config });
+    const run = (level: ThinkingLevelName | undefined) =>
+      client.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts }],
+        config: level
+          ? { ...baseConfig, thinkingConfig: { thinkingLevel: THINKING[level] } }
+          : baseConfig,
+      });
     try {
-      const config = thinkingLevel
-        ? { ...baseConfig, thinkingConfig: { thinkingLevel: THINKING[thinkingLevel] } }
-        : baseConfig;
-      try {
-        return await run(config);
-      } catch (err) {
-        if (thinkingLevel && isThinkingRejection(err)) return await run(baseConfig);
-        throw err;
+      // Si el modelo rechaza `minimal` se prueba `low` (sin thinkingConfig el modelo razona sin
+      // tope y agota maxOutputTokens); solo al final se omite thinkingConfig.
+      const levels: (ThinkingLevelName | undefined)[] = thinkingLevel
+        ? thinkingLevel === 'minimal'
+          ? ['minimal', 'low', undefined]
+          : [thinkingLevel, undefined]
+        : [undefined];
+      for (const level of levels) {
+        if (level && rejectedLevels.has(`${model}:${level}`)) continue;
+        try {
+          return await run(level);
+        } catch (err) {
+          if (!level || !isThinkingRejection(err)) throw err;
+          rejectedLevels.add(`${model}:${level}`);
+        }
       }
+      throw new AiError('AI_REQUEST', 'Ningún nivel de razonamiento admitido por el modelo');
     } catch (err) {
       if (err instanceof AiError) throw err;
       throw new AiError('AI_REQUEST', `Error en la llamada a Gemini: ${(err as Error).message}`, {
@@ -233,7 +252,7 @@ export function createGeminiPlanner(opts: GeminiOptions): Planner {
           systemInstruction: req.prompt.system,
           responseMimeType: 'application/json',
           responseJsonSchema: reviewResponseSchema(),
-          maxOutputTokens: opts.reviewMaxOutputTokens ?? 512,
+          maxOutputTokens: opts.reviewMaxOutputTokens ?? 2048,
           ...(req.signal ? { abortSignal: req.signal } : {}),
         },
         'minimal',

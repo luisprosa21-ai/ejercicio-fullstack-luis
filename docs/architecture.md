@@ -69,7 +69,7 @@ Flujo de transformación: `AiPlan --normalizePlan()--> ReelPlan [--reviewPlan-->
 compacta `projectPlanForReview()` (estilo, datos, highlights, atractivos `hero` y por clip `i`, `room`, `dur`,
 `hero`, `text`, `title`, `subtitle`) con el system `prompts/base/review.md`. La respuesta es un delta
 (`ReviewResult`: `approved` + hasta 3 parches `reorder` | `trim` | `editCopy`) con `responseJsonSchema` desde Zod,
-`maxOutputTokens` 512 y razonamiento mínimo. `applyReviewPatches()` (core) los aplica de forma determinista con los
+`maxOutputTokens` 2048 (incluye el razonamiento) y razonamiento `minimal`, o `low` si el modelo no lo admite. `applyReviewPatches()` (core) los aplica de forma determinista con los
 mismos guardarraíles de la pasada 1: `editCopy` pasa `cleanLabel`, `trim` solo recorta (≥ 1,2 s), `reorder` exige
 una permutación completa, un hook con rótulo y sin rachas ni jump cuts; tras reordenar, el hook entra en `cut`,
 toma su rótulo como `hookTitle`, se recorta a `hookMaxSec` y se vuelve a resolver `hookVariant`. Es fail-open:

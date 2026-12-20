@@ -33,7 +33,7 @@ export const workerEnvSchema = z
       .default('true')
       .transform((v) => v === 'true'),
     GEMINI_REVIEW_MODEL: z.preprocess(empty, z.string().optional()),
-    REVIEW_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(4096).default(512),
+    REVIEW_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(128).max(8192).default(2048),
     REVIEW_TIMEOUT_MS: z.coerce.number().int().min(1000).default(30_000),
     REMOTION_BROWSER_EXECUTABLE: z.preprocess(empty, z.string().optional()),
     REMOTION_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(1),

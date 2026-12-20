@@ -163,7 +163,7 @@ describe('createGeminiPlanner', () => {
     });
   });
 
-  it('revisión: solo texto, schema delta, maxOutputTokens 512 y thinking mínimo', async () => {
+  it('revisión: solo texto, schema delta, maxOutputTokens 2048 y thinking mínimo', async () => {
     const { client, calls } = fakeClient({
       response: {
         text: '{"approved":true}',
@@ -186,13 +186,33 @@ describe('createGeminiPlanner', () => {
     expect(gen.contents[0]!.parts).toEqual([{ text: '{}' }]);
     expect(gen.config).toMatchObject({
       systemInstruction: 'REV',
-      maxOutputTokens: 512,
+      maxOutputTokens: 2048,
       thinkingConfig: { thinkingLevel: 'MINIMAL' },
     });
     expect((gen.config.responseJsonSchema as { properties: object }).properties).toHaveProperty(
       'patches',
     );
     expect(calls.some((c) => c.method === 'upload')).toBe(false);
+  });
+
+  it('revisión: si el modelo rechaza minimal reintenta con low (no sin thinking)', async () => {
+    const levels: unknown[] = [];
+    const { client } = fakeClient();
+    client.models.generateContent = async (p) => {
+      const level = (p.config.thinkingConfig as { thinkingLevel?: string } | undefined)
+        ?.thinkingLevel;
+      levels.push(level);
+      if (level === 'MINIMAL')
+        throw Object.assign(new Error('400 Thinking level MINIMAL is not supported'), {
+          status: 400,
+        });
+      return { text: '{"approved":true}' };
+    };
+    const planner = createGeminiPlanner({ model: 'm', client });
+    const req = { prompt: { system: 'S', user: '{}', version: 'x' } };
+    await planner.review!(req);
+    await planner.review!(req);
+    expect(levels).toEqual(['MINIMAL', 'LOW', 'LOW']);
   });
 
   it('revisión cortada por maxOutputTokens produce AI_TRUNCATED', async () => {
