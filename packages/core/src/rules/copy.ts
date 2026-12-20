@@ -6,8 +6,24 @@ import { fold, limitWords, truncate, words } from './text.js';
 export const COPY_LIMITS = { hookWords: 4, titleWords: 5, subtitleWords: 4 } as const;
 
 const PRICE_MENTION = /€|\beur(?:os)?\b|\bprecio\b|\d[\d.,]*\s*(?:k|mil|millones?)\b/i;
-export function mentionsPrice(text: string): boolean {
-  return PRICE_MENTION.test(text);
+/** Unidades que delatan que una cifra NO es el precio (superficie, estancias, plantas…). */
+const NON_PRICE_UNIT =
+  /^\s*(?:m2|m²|m\b|mts?\b|metros|habs?\b|habitaci|dormitorio|baño|aseo|plantas?\b|%)/iu;
+
+/** La cifra exacta del precio aparece en el texto aunque no lleve €, k ni mil ("Desde 350.000"). */
+function mentionsPriceFigure(text: string, price: number): boolean {
+  for (const m of text.matchAll(/\d[\d.,]*/g)) {
+    const token = m[0].replace(/[.,]+$/, '');
+    if (NON_PRICE_UNIT.test(text.slice((m.index ?? 0) + m[0].length))) continue;
+    if (parseSpanishNumber(token) === price) return true;
+  }
+  return false;
+}
+
+/** Menciones de precio: símbolos/palabras de moneda y, si se conoce, la cifra exacta de `price`. */
+export function mentionsPrice(text: string, price?: number | null): boolean {
+  if (PRICE_MENTION.test(text)) return true;
+  return hasValidPrice(price) && mentionsPriceFigure(text, price);
 }
 
 const PORTAL_PATTERNS = [
@@ -68,7 +84,8 @@ export function cleanLabel(
 ): { text: string; reason: string | null } {
   const text = raw.replace(/\s+/g, ' ').trim();
   if (!text) return { text: '', reason: null };
-  if (mentionsPrice(text)) return { text: '', reason: 'precio fuera de la end card' };
+  if (mentionsPrice(text, ctx.facts.price))
+    return { text: '', reason: 'precio fuera de la end card' };
   if (isPortalCliche(text)) return { text: '', reason: 'cliché de portal' };
   const off = offCameraMention(text, ctx.evidence);
   if (off) return { text: '', reason: `menciona "${off}" sin evidencia` };

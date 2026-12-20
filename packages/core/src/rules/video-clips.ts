@@ -24,7 +24,6 @@ const ROOM_CAPS: Partial<Record<PlanVideoClip['roomType'], number>> = {
 };
 
 export interface VideoClipDraft extends PlanVideoClip {
-  continuousShot: boolean;
   endsOnTurn: boolean;
 }
 
@@ -49,6 +48,31 @@ function maxFor(clip: PlanVideoClip, index: number, style: StyleSpec): number {
     return Math.min(style.secondaryMaxSec, style.clipDuration.max);
   }
   return style.clipDuration.max;
+}
+
+/**
+ * Recorta `c` para que no se solape más de `maxOverlapSec` con NINGÚN clip ya aceptado
+ * (no solo el anterior: la IA puede reordenar y repetir un tramo). Conserva el lado más largo;
+ * devuelve false si no queda un tramo útil. Muta `c`.
+ */
+function clearOverlaps(c: PlanVideoClip, accepted: readonly PlanVideoClip[]): boolean {
+  const { maxOverlapSec: tol, minClipSec } = VIDEO_RULES;
+  for (let changed = true, guard = 0; changed && guard < 50; guard++) {
+    changed = false;
+    for (const a of accepted) {
+      const overlap = Math.min(c.endSec, a.endSec) - Math.max(c.startSec, a.startSec);
+      if (overlap <= tol + 1e-9) continue;
+      const leftEnd = Math.min(c.endSec, round2(a.startSec + tol));
+      const rightStart = Math.max(c.startSec, round2(a.endSec - tol));
+      const left = leftEnd - c.startSec;
+      const right = c.endSec - rightStart;
+      if (Math.max(left, right) < minClipSec) return false;
+      if (right >= left) c.startSec = rightStart;
+      else c.endSec = leftEnd;
+      changed = true;
+    }
+  }
+  return dur(c) >= minClipSec;
 }
 
 function roomKey(c: PlanVideoClip): string {
@@ -124,7 +148,7 @@ export function sanitizeVideoClips(
       warnings.push(`clip ${i}: descartado por durar menos de ${R.minClipSec} s`);
       return;
     }
-    const { continuousShot: _c, endsOnTurn: _e, ...clip } = d;
+    const { endsOnTurn: _e, ...clip } = d;
     clips.push({ ...clip, startSec: round2(start), endSec: round2(end) });
   });
 
@@ -148,9 +172,10 @@ export function sanitizeVideoClips(
         continue;
       }
     }
-    if (prev && c.startSec < prev.endSec - R.maxOverlapSec && c.startSec > prev.startSec) {
-      c.startSec = round2(prev.endSec - R.maxOverlapSec);
-      if (dur(c) < R.minClipSec) continue;
+    const at = c.startSec;
+    if (!clearOverlaps(c, merged)) {
+      warnings.push(`clip "${c.room}" ${at}s: descartado por repetir un tramo ya usado`);
+      continue;
     }
     merged.push(c);
   }

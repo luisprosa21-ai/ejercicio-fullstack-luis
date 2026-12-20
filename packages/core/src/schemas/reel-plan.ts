@@ -53,7 +53,6 @@ export const aiVideoClipSchema = z
   .object({
     startSec: z.number().min(0),
     endSec: z.number().min(0),
-    continuousShot: z.boolean(),
     endsOnTurn: z.boolean().describe('true si el plano termina en un giro brusco de cámara'),
     ...aiClipCommon,
   })

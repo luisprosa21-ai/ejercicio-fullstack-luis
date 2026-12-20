@@ -11,6 +11,15 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 - Cierra con el atractivo más memorable que no se haya usado en el hook.
 - Objetivo de duración del cuerpo: 20–25 s. Nunca más de 38 s ni más de 12 clips.
 
+## Hook y jerarquía
+
+- `hookVariant` decide solo el ritmo de entrada del texto del hook:
+  - `full_centered`: texto desde el primer frame. Opción segura para cualquier hook.
+  - `clean_reveal_side`: deja ver la imagen 0,5 s antes del texto. Para planos que se sostienen solos (vistas, luz).
+  - `quick_flash`: punch-in de zoom y texto a los 0,3 s. Solo si el hook dura ≥ 2,4 s; si no, el sistema usa `full_centered`.
+- `importance`: `hero` solo en clips que muestran un atractivo `hero` del inventario o el hook; el resto, `standard`.
+  Los `standard` tienen un tope de duración más corto según el estilo: no marques `hero` para alargar un plano.
+
 ## Inventario de valor
 
 - Antes de elegir clips, rellena `valueInventory` con todo lo que aporta valor y es visible.

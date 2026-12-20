@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { applyArtDirection } from '../rules/art-direction.js';
-import { buildDetailsLine, cleanLabel, dedupeSubtitle, figureMismatches } from '../rules/copy.js';
+import {
+  buildDetailsLine,
+  cleanLabel,
+  dedupeSubtitle,
+  figureMismatches,
+  mentionsPrice,
+} from '../rules/copy.js';
+import { resolveHookVariant } from '../rules/normalize-plan.js';
 import { sanitizePhotoClips } from '../rules/photo-clips.js';
 import { isRejectedServiceArea } from '../rules/service-areas.js';
 import { limitWords } from '../rules/text.js';
@@ -25,6 +32,21 @@ describe('copy', () => {
       text: 'Terraza soleada',
       reason: null,
     });
+  });
+  it('detecta la cifra exacta del precio sin € ni k/mil', () => {
+    expect(mentionsPrice('Desde 350.000', 350000)).toBe(true);
+    expect(mentionsPrice('Solo 350000', 350000)).toBe(true);
+    expect(mentionsPrice('350.000.', 350000)).toBe(true);
+    expect(mentionsPrice('Desde 350.000', undefined)).toBe(false);
+    expect(mentionsPrice('Desde 349.000', 350000)).toBe(false);
+  });
+  it('no confunde superficie ni estancias con el precio', () => {
+    expect(mentionsPrice('120 m² de luz', 120000)).toBe(false);
+    expect(mentionsPrice('120000 m2 de parcela', 120000)).toBe(false);
+    expect(mentionsPrice('3 habitaciones dobles', 3000)).toBe(false);
+    const ctx = { facts: { ...facts, areaM2: 120 }, evidence: '' };
+    expect(cleanLabel('120 m² de luz', 5, ctx)).toEqual({ text: '120 m² de luz', reason: null });
+    expect(cleanLabel('Desde 245.000', 5, ctx).reason).toMatch(/precio/);
   });
   it('figureMismatches acepta cifras correctas', () => {
     expect(figureMismatches('3 habitaciones y 95 m2', facts)).toEqual([]);
@@ -65,7 +87,6 @@ function vclip(
     textAnimation: 'fade_in',
     title: 't',
     subtitle: '',
-    continuousShot: true,
     endsOnTurn: false,
     ...p,
   };
@@ -137,6 +158,35 @@ describe('sanitizeVideoClips', () => {
     expect(clips.reduce((a, c) => a + c.endSec - c.startSec, 0)).toBeLessThanOrEqual(
       MAX_TOTAL_SEC + 1e-6,
     );
+  });
+  it('resuelve solapes contra cualquier clip previo, no solo el anterior', () => {
+    const { clips, warnings } = sanitizeVideoClips(
+      [
+        vclip({
+          startSec: 2,
+          endSec: 5,
+          room: 'fachada',
+          roomType: 'exterior',
+          importance: 'hero',
+        }),
+        vclip({ startSec: 10, endSec: 12.5, room: 'cocina', roomType: 'kitchen' }),
+        vclip({ startSec: 20, endSec: 22.5, room: 'dormitorio', roomType: 'bedroom' }),
+        // Repite el tramo del hook (clip 1 ↔ clip 4): no adyacente.
+        vclip({ startSec: 2.2, endSec: 4.7, room: 'jardín', roomType: 'exterior' }),
+        // Solapa parcialmente con la cocina (no adyacente): se recorta el inicio.
+        vclip({ startSec: 12, endSec: 15, room: 'patio', roomType: 'exterior' }),
+      ],
+      { durationSec: 40, style, inventory: [] },
+    );
+    expect(clips.some((c) => c.room === 'jardín')).toBe(false);
+    expect(warnings.some((w) => w.includes('tramo ya usado'))).toBe(true);
+    expect(clips.find((c) => c.room === 'patio')).toMatchObject({ startSec: 12.2 });
+    for (const [i, a] of clips.entries()) {
+      for (const b of clips.slice(i + 1)) {
+        const overlap = Math.min(a.endSec, b.endSec) - Math.max(a.startSec, b.startSec);
+        expect(overlap).toBeLessThanOrEqual(0.3 + 1e-9);
+      }
+    }
   });
   it('cae a reparto uniforme si el plan es insuficiente', () => {
     const { clips } = sanitizeVideoClips([], { durationSec: 30, style, inventory: [] });
@@ -212,5 +262,17 @@ describe('applyArtDirection', () => {
     const { clips: out } = applyArtDirection(clips, STYLES.warm_minimal);
     expect(out[0]!.textLayout).toBe('lower_third_left');
     expect(out.slice(1).every((c) => c.transitionIn === 'fade')).toBe(true);
+  });
+});
+
+describe('resolveHookVariant', () => {
+  const hook = (startSec: number, endSec: number) => ({ ...vclip({ startSec, endSec }) });
+  it('quick_flash con hook < 2,4 s cae a full_centered', () => {
+    expect(resolveHookVariant('quick_flash', hook(0, 2))).toBe('full_centered');
+    expect(resolveHookVariant('quick_flash', undefined)).toBe('full_centered');
+  });
+  it('quick_flash con hook ≥ 2,4 s se respeta y el resto de variantes no cambia', () => {
+    expect(resolveHookVariant('quick_flash', hook(1, 3.4))).toBe('quick_flash');
+    expect(resolveHookVariant('clean_reveal_side', hook(0, 1.6))).toBe('clean_reveal_side');
   });
 });

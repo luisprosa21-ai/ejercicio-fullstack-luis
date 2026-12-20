@@ -49,6 +49,27 @@ describe('normalizePlan (vídeo)', () => {
     expect(p.endCard.cta).toBe('Llama al 600 000 000');
     expect(p.musicId).toBe('default_fallback');
   });
+  it('con showPrice: false descarta copy con la cifra del precio sin €', () => {
+    const p = normalizePlan(
+      videoAiPlan({
+        hookTitle: 'Desde 245.000',
+        endCard: { headline: 'Casa en Valencia', detailsLine: '', cta: 'Desde 245.000' },
+      }),
+      {
+        mediaKind: 'video',
+        durationSec: 60,
+        facts: {},
+        note: NOTE,
+        brandKit: { ...DEFAULT_BRAND_KIT, showPrice: false },
+        forcedStyle: null,
+        availableMusicIds: music,
+      },
+    );
+    expect(p.showPrice).toBe(false);
+    expect(p.hookTitle).not.toContain('245');
+    expect(p.endCard.cta).not.toContain('245');
+    expect(p.warnings.some((w) => w.startsWith('hookTitle eliminado: precio'))).toBe(true);
+  });
   it('lanza PlanValidationError si la IA no cumple el esquema', () => {
     expect(() =>
       normalizePlan(

@@ -55,7 +55,6 @@ export function createFixturePlanner(): Planner {
           clips: Array.from({ length: n }, (_, i) => ({
             startSec: Math.round((d * 0.05 + (i * d * 0.9) / n) * 100) / 100,
             endSec: Math.round((d * 0.05 + (i * d * 0.9) / n + len) * 100) / 100,
-            continuousShot: true,
             endsOnTurn: false,
             importance: i === 0 ? 'hero' : 'standard',
             room: rooms[i % rooms.length]![0],

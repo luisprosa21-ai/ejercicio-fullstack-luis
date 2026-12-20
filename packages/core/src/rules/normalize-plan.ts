@@ -11,7 +11,7 @@ import {
 } from '../schemas/reel-plan.js';
 import { DEFAULT_MUSIC_ID, findTrack, tracksForStyle } from '../music.js';
 import { STYLES } from '../styles.js';
-import type { MediaKind, StyleId } from '../vocab.js';
+import type { HookVariant, MediaKind, StyleId } from '../vocab.js';
 import { applyArtDirection } from './art-direction.js';
 import {
   COPY_DEFAULTS,
@@ -78,6 +78,20 @@ function pickMusic(
   );
   if (forStyle) return forStyle.id;
   return available.has(DEFAULT_MUSIC_ID) ? DEFAULT_MUSIC_ID : 'none';
+}
+
+/** `quick_flash` (punch-in + texto a 0,3 s) necesita un hook de al menos 2,4 s para leerse. */
+export const QUICK_FLASH_MIN_HOOK_SEC = 2.4;
+
+function clipDurationSec(clip: PlanClip): number {
+  return clip.kind === 'video' ? clip.endSec - clip.startSec : clip.durationSec;
+}
+
+/** Fallback determinista: `quick_flash` con un hook corto pasa a `full_centered`. */
+export function resolveHookVariant(variant: HookVariant, hook: PlanClip | undefined): HookVariant {
+  if (variant !== 'quick_flash') return variant;
+  if (hook && clipDurationSec(hook) >= QUICK_FLASH_MIN_HOOK_SEC - 1e-9) return variant;
+  return 'full_centered';
 }
 
 /**
@@ -160,13 +174,20 @@ export function normalizePlan(raw: unknown, ctx: NormalizeContext): ReelPlan {
 
   const headline = cleanLabel(ai.endCard.headline, 8, copyCtx);
   if (headline.reason) warnings.push(`endCard.headline eliminado: ${headline.reason}`);
-  const aiCta = mentionsPrice(ai.endCard.cta) ? '' : truncate(ai.endCard.cta, 40);
+  const aiCta = mentionsPrice(ai.endCard.cta, facts.price) ? '' : truncate(ai.endCard.cta, 40);
+
+  const hookVariant = resolveHookVariant(ai.hookVariant, art.clips[0]);
+  if (hookVariant !== ai.hookVariant) {
+    warnings.push(
+      `hookVariant quick_flash requiere un hook ≥ ${QUICK_FLASH_MIN_HOOK_SEC} s: se usa ${hookVariant}`,
+    );
+  }
 
   const plan: ReelPlan = {
     mediaKind: ctx.mediaKind,
     property: facts,
     visualStyle,
-    hookVariant: ai.hookVariant,
+    hookVariant,
     hookTitle: truncate(hookTitle, 60),
     musicId: pickMusic(ai.musicId, visualStyle, ctx.availableMusicIds),
     showPrice,

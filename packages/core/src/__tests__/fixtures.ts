@@ -14,7 +14,6 @@ export function videoAiPlan(overrides: Partial<AiVideoPlan> = {}): AiVideoPlan {
   ): AiVideoPlan['clips'][number] => ({
     startSec,
     endSec,
-    continuousShot: true,
     endsOnTurn: false,
     importance,
     room,
