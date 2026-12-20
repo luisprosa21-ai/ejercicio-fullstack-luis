@@ -11,9 +11,7 @@ export interface GeminiClient {
       file: string;
       config: { mimeType: string };
     }): Promise<{ name?: string; uri?: string; mimeType?: string; state?: string }>;
-    get(p: {
-      name: string;
-    }): Promise<{
+    get(p: { name: string }): Promise<{
       name?: string;
       uri?: string;
       mimeType?: string;
