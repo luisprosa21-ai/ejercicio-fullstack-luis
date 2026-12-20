@@ -18,6 +18,7 @@ const PORTAL_PATTERNS = [
   /inmejorable/i,
   /para entrar a vivir/i,
   /luminoso y espacioso/i,
+  /a estrenar/i,
   /\bllame ya\b/i,
 ];
 export function isPortalCliche(text: string): boolean {

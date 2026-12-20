@@ -10,14 +10,14 @@ FFmpeg es un toolkit determinista (probe, reencuadre, etalonaje, proxy, loudnorm
 
 ## Mapa del monorepo (pnpm workspaces)
 
-| Ruta | Paquete | Responsabilidad |
-| --- | --- | --- |
-| `packages/core` | `@reels/core` | Dominio puro: vocabulario, Zod schemas, estilos, reglas deterministas. Sin I/O. |
-| `prompts/` | `@reels/prompts` | Prompts por capas (`base/`, `styles/`) + `builder.ts` (único ensamblador). |
-| `packages/db` | `@reels/db` | Drizzle ORM + PostgreSQL: `tenants`, `brand_kits`, `jobs`, `plan_versions`. |
-| `packages/remotion` | `@reels/remotion` | Composición `Reel` y 4 plantillas con tokens de `BrandKit`. |
-| `apps/api` | `@reels/api` | Fastify: REST + multipart + SSE de progreso. Encola en BullMQ. |
-| `apps/worker` | `@reels/worker` | BullMQ: FFmpeg toolkit → Gemini → plan → Remotion → loudnorm → auditoría. |
+| Ruta                | Paquete           | Responsabilidad                                                                 |
+| ------------------- | ----------------- | ------------------------------------------------------------------------------- |
+| `packages/core`     | `@reels/core`     | Dominio puro: vocabulario, Zod schemas, estilos, reglas deterministas. Sin I/O. |
+| `prompts/`          | `@reels/prompts`  | Prompts por capas (`base/`, `styles/`) + `builder.ts` (único ensamblador).      |
+| `packages/db`       | `@reels/db`       | Drizzle ORM + PostgreSQL: `tenants`, `brand_kits`, `jobs`, `plan_versions`.     |
+| `packages/remotion` | `@reels/remotion` | Composición `Reel` y 4 plantillas con tokens de `BrandKit`.                     |
+| `apps/api`          | `@reels/api`      | Fastify: REST + multipart + SSE de progreso. Encola en BullMQ.                  |
+| `apps/worker`       | `@reels/worker`   | BullMQ: FFmpeg toolkit → Gemini → plan → Remotion → loudnorm → auditoría.       |
 
 Dependencias permitidas entre paquetes: `core` ← `prompts` ← `worker`; `core` ← `db` ← `api`/`worker`; `core` ← `remotion` ← `worker`.
 `core` no importa nada del monorepo. Ninguna app importa de otra app.
