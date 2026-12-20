@@ -14,6 +14,7 @@ function clipSec(c: PlanClip): number {
   return c.kind === 'video' ? c.endSec - c.startSec : c.durationSec;
 }
 
+/** Ajusta la duración cortando por el final (solo para el tope de duración del hook). */
 function withSec<C extends PlanClip>(c: C, sec: number): C {
   return c.kind === 'video'
     ? { ...c, endSec: round2(c.startSec + sec) }
@@ -83,9 +84,9 @@ export interface ReviewApplyResult {
 
 /**
  * Aplica de forma determinista los parches de la revisión. Todos los índices se refieren al
- * orden que vio el modelo. Orden de aplicación: editCopy → trim → reorder. Cualquier parche
- * que viole un guardarraíl se descarta con aviso; si el resultado final no valida, se
- * devuelve el plan original.
+ * orden que vio el modelo. Orden de aplicación: editCopy → reorder. Cualquier parche que
+ * viole un guardarraíl se descarta con aviso; si el resultado final no valida, se devuelve
+ * el plan original. La revisión es ciega a la imagen: respeta el hook `hero` de la pasada 1.
  */
 export function applyReviewPatches(
   plan: ReelPlan,
@@ -110,7 +111,7 @@ export function applyReviewPatches(
   const validIndex = (i: number | undefined): i is number =>
     i !== undefined && Number.isInteger(i) && i >= 0 && i < n;
 
-  let clips = plan.clips.map((c) => ({ ...c }));
+  let clips: PlanClip[] = plan.clips.map((c) => ({ ...c }));
   // Rótulo visible por índice original (el del hook es `hookTitle`).
   const titles = plan.clips.map((_, i) => visibleTitle(plan, i));
   const subtitles = plan.clips.map((c) => c.subtitle);
@@ -137,25 +138,8 @@ export function applyReviewPatches(
     );
   }
 
-  // 2) trim: solo recorta (nunca alarga) y nunca por debajo del mínimo técnico.
-  for (const p of patches.filter((x) => x.op === 'trim')) {
-    const max = p.maxDurationSec;
-    if (!validIndex(p.index) || max === undefined) {
-      warnings.push('revisión: trim descartado (índice o duración inválidos)');
-      continue;
-    }
-    const current = clipSec(clips[p.index]!);
-    if (max >= current - 0.05 || max < VIDEO_RULES.minClipSec) {
-      warnings.push(
-        `revisión: trim del clip ${p.index} descartado (${max} s no recorta ${round1(current)} s o baja de ${VIDEO_RULES.minClipSec} s)`,
-      );
-      continue;
-    }
-    clips[p.index] = withSec(clips[p.index]!, max);
-    applied.push(`revisión: clip ${p.index} recortado de ${round1(current)} s a ${round2(max)} s`);
-  }
-
-  // 3) reorder: permutación completa; el nuevo hook necesita rótulo y adyacencias válidas.
+  // 2) reorder: permutación completa y adyacencias válidas. Cambiar el hook solo se permite
+  //    para sustituir un hook que no es `hero` por uno que sí lo es y tiene rótulo.
   let order = clips.map((_, i) => i);
   const reorders = patches.filter((x) => x.op === 'reorder');
   if (reorders.length > 1) warnings.push('revisión: solo se aplica el primer reorder');
@@ -170,6 +154,10 @@ export function applyReviewPatches(
     if (!isPermutation) reject('no es una permutación completa');
     else if (proposed.every((v, i) => v === i)) {
       // Mismo orden: nada que hacer.
+    } else if (proposed[0] !== 0 && clips[0]!.importance === 'hero') {
+      reject('el hook actual ya es hero: se respeta el criterio visual de la pasada 1');
+    } else if (proposed[0] !== 0 && clips[proposed[0]!]!.importance !== 'hero') {
+      reject(`el nuevo hook (clip ${proposed[0]}) no es hero`);
     } else if (!titles[proposed[0]!]) {
       reject(`el nuevo hook (clip ${proposed[0]}) no tiene rótulo y no hay editCopy válido`);
     } else {

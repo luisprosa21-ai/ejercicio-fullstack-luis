@@ -18,6 +18,27 @@ describe('normalizePlan (vídeo)', () => {
     forcedStyle: null,
     availableMusicIds: music,
   });
+  it('visualHighlights: hasta 70 caracteres y recortados por palabra completa', () => {
+    const long =
+      'Piscina privada rodeada de amplio solárium pavimentado y zona de césped con riego';
+    const out = normalizePlan(
+      { ...videoAiPlan(), visualHighlights: ['Piscina privada rodeada de amplio solárium', long] },
+      {
+        mediaKind: 'video',
+        durationSec: 60,
+        facts: {},
+        brandKit: DEFAULT_BRAND_KIT,
+        forcedStyle: null,
+        availableMusicIds: music,
+      },
+    );
+    expect(out.visualHighlights).toEqual([
+      'Piscina privada rodeada de amplio solárium',
+      // "… y zona de césped" ocuparía 71: se corta por palabra y sin dejar "de" colgando.
+      'Piscina privada rodeada de amplio solárium pavimentado y zona',
+    ]);
+  });
+
   it('produce un ReelPlan válido con datos verificados', () => {
     expect(plan.property).toMatchObject({
       rooms: 3,

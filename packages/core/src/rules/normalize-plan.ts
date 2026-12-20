@@ -4,6 +4,7 @@ import {
   aiPhotoPlanSchema,
   aiVideoPlanSchema,
   reelPlanSchema,
+  VISUAL_HIGHLIGHT_MAX,
   type AiPhotoPlan,
   type AiVideoPlan,
   type PlanClip,
@@ -194,7 +195,7 @@ export function normalizePlan(raw: unknown, ctx: NormalizeContext): ReelPlan {
     hookTitle: truncate(hookTitle, 60),
     musicId: pickMusic(ai.musicId, visualStyle, ctx.availableMusicIds),
     showPrice,
-    visualHighlights: ai.visualHighlights.slice(0, 8).map((h) => truncate(h, 40)),
+    visualHighlights: ai.visualHighlights.slice(0, 8).map((h) => truncate(h, VISUAL_HIGHLIGHT_MAX)),
     clips: art.clips,
     endCard: {
       headline: truncate(headline.text || fallback || COPY_DEFAULTS.endCardHeadline, 60),

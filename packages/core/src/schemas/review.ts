@@ -4,8 +4,10 @@ import { z } from 'zod';
  * Segunda pasada de crítica editorial (`reviewPlan`): solo texto y salida en formato delta.
  * Un único objeto plano por parche (Gemini maneja peor `oneOf`); la coherencia de cada
  * operación se valida de forma determinista en `applyReviewPatches()`.
+ * Sin `trim`: la revisión no ve el movimiento de cámara y recortar a ciegas por el final
+ * puede amputar el remate de un paneo.
  */
-export const REVIEW_OPS = ['reorder', 'trim', 'editCopy'] as const;
+export const REVIEW_OPS = ['reorder', 'editCopy'] as const;
 export const REVIEW_MAX_PATCHES = 3;
 
 export const reviewPatchSchema = z
@@ -15,8 +17,7 @@ export const reviewPatchSchema = z
       .array(z.number().int().min(0))
       .optional()
       .describe('reorder: permutación completa de los índices recibidos'),
-    index: z.number().int().min(0).optional().describe('trim/editCopy: índice del clip'),
-    maxDurationSec: z.number().positive().optional().describe('trim: nueva duración máxima'),
+    index: z.number().int().min(0).optional().describe('editCopy: índice del clip'),
     title: z.string().optional().describe('editCopy: nuevo title'),
     subtitle: z.string().optional().describe('editCopy: nuevo subtitle'),
   })

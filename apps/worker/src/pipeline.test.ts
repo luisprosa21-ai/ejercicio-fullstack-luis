@@ -206,17 +206,15 @@ describe.runIf(hasFfmpeg)('pipeline (FFmpeg real, renderer simulado)', () => {
     video: { path: video, originalName: 'tour.mp4', mimeType: 'video/mp4', sizeBytes: 1 },
   });
 
-  it('revisión: aplica un reorder, versiona review_raw/reviewed y renderiza el plan revisado', async () => {
-    const repo = createMemoryRepository();
-    const job = await setup(videoMedia(), repo);
+  /** Planner fixture (hook `hero`) cuya revisión propone un reorder con `swap` sobre el orden visto. */
+  function reorderPlanner(swap: (order: number[]) => void): Planner {
     const base = createFixturePlanner();
-    let seen: { clips: { i: number }[] } | null = null;
-    const planner: Planner = {
+    return {
       generate: (req) => base.generate(req),
       async review({ prompt }) {
-        seen = JSON.parse(prompt.user) as { clips: { i: number }[] };
+        const seen = JSON.parse(prompt.user) as { clips: { i: number }[] };
         const order = seen.clips.map((c) => c.i);
-        [order[0], order[1]] = [order[1]!, order[0]!];
+        swap(order);
         return {
           raw: { approved: false, patches: [{ op: 'reorder', order }] },
           model: 'fake-review',
@@ -224,10 +222,15 @@ describe.runIf(hasFfmpeg)('pipeline (FFmpeg real, renderer simulado)', () => {
         };
       },
     };
+  }
+
+  it('revisión: aplica un reorder que respeta el hook, versiona review_raw/reviewed y renderiza el plan revisado', async () => {
+    const repo = createMemoryRepository();
+    const job = await setup(videoMedia(), repo);
     const renderer = ffmpegFakeRenderer();
     await runReelJob(job.id, {
       repo,
-      planner,
+      planner: reorderPlanner((o) => ([o[1], o[2]] = [o[2]!, o[1]!])),
       renderer,
       storageDir: storage,
       musicDir: MUSIC_DIR,
@@ -240,15 +243,39 @@ describe.runIf(hasFfmpeg)('pipeline (FFmpeg real, renderer simulado)', () => {
     expect(plans[2]!.usage).toMatchObject({ totalTokens: 320 });
     const normalized = reelPlanSchema.parse(plans[1]!.plan);
     const reviewed = reelPlanSchema.parse(plans[3]!.plan);
-    expect(reviewed.clips[0]!.room).toBe(normalized.clips[1]!.room);
-    expect(reviewed.hookTitle).not.toBe(normalized.hookTitle);
+    expect(reviewed.clips.map((c) => c.room).slice(0, 3)).toEqual(
+      [0, 2, 1].map((i) => normalized.clips[i]!.room),
+    );
+    expect(reviewed.hookTitle).toBe(normalized.hookTitle);
     const props = renderer.props[0] as {
       clips: { transitionIn: string; transitionInFrames: number; title: string }[];
     };
     expect(props.clips[0]).toMatchObject({ transitionIn: 'cut', transitionInFrames: 0 });
     expect(props.clips[0]!.title).toBe(reviewed.hookTitle);
-    expect(done.warnings.some((w) => w.startsWith('revisión: nuevo orden'))).toBe(true);
-    expect(seen).not.toBeNull();
+    expect(done.warnings.some((w) => w.startsWith('revisión: nuevo orden 0,2,1'))).toBe(true);
+  });
+
+  it('revisión: un reorder que sustituye un hook hero se descarta y se renderiza el plan normalizado', async () => {
+    const repo = createMemoryRepository();
+    const job = await setup(videoMedia(), repo);
+    await runReelJob(job.id, {
+      repo,
+      planner: reorderPlanner((o) => ([o[0], o[1]] = [o[1]!, o[0]!])),
+      renderer: ffmpegFakeRenderer(),
+      storageDir: storage,
+      musicDir: MUSIC_DIR,
+      review: { enabled: true, timeoutMs: 5000 },
+    });
+    const done = (await repo.jobs.get(job.id))!;
+    expect(done.status).toBe('done');
+    expect((await repo.plans.list(job.id)).map((p) => p.source)).toEqual([
+      'ai_raw',
+      'normalized',
+      'review_raw',
+    ]);
+    expect(done.warnings.some((w) => /reorder descartado.*hook actual ya es hero/.test(w))).toBe(
+      true,
+    );
   });
 
   it('revisión fail-open: un error de la pasada 2 no rompe el job y deja aviso', async () => {

@@ -19,6 +19,9 @@ import { propertyFactsSchema } from './property.js';
 /*    El orden de claves importa: valueInventory antes que clips.      */
 /* ------------------------------------------------------------------ */
 
+/** Longitud máxima de cada `visualHighlights` del ReelPlan (recortada por palabra completa). */
+export const VISUAL_HIGHLIGHT_MAX = 70;
+
 const nullableString = z.string().nullable();
 const nullableNumber = z.number().nullable();
 
@@ -150,7 +153,7 @@ export const reelPlanSchema = z
     hookTitle: z.string().min(1).max(60),
     musicId: z.union([z.enum(MUSIC_IDS), z.literal('none')]),
     showPrice: z.boolean(),
-    visualHighlights: z.array(z.string().max(40)).max(8),
+    visualHighlights: z.array(z.string().max(VISUAL_HIGHLIGHT_MAX)).max(8),
     clips: z.array(planClipSchema).min(1).max(20),
     endCard: z
       .object({

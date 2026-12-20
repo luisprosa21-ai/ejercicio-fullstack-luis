@@ -10,7 +10,7 @@ import {
 import { resolveHookVariant } from '../rules/normalize-plan.js';
 import { sanitizePhotoClips } from '../rules/photo-clips.js';
 import { isRejectedServiceArea } from '../rules/service-areas.js';
-import { limitWords } from '../rules/text.js';
+import { limitWords, truncate } from '../rules/text.js';
 import { sanitizeVideoClips, type VideoClipDraft } from '../rules/video-clips.js';
 import type { PlanPhotoClip, PlanVideoClip } from '../schemas/reel-plan.js';
 import { STYLES } from '../styles.js';
@@ -19,6 +19,32 @@ import { MAX_CLIPS, MAX_TOTAL_SEC } from '../timeline.js';
 const facts = { rooms: 3, bathrooms: 2, areaM2: 95, price: 245000, operation: 'venta' as const };
 
 describe('copy', () => {
+  it('truncate corta por palabra completa y sin preposiciones colgando', () => {
+    expect(truncate('Piscina privada rodeada de amplio solárium pavimentado', 40)).toBe(
+      'Piscina privada rodeada de amplio',
+    );
+    expect(truncate('Porche cubierto con toldo para comedor exterior', 40)).toBe(
+      'Porche cubierto con toldo para comedor',
+    );
+    // "… barbacoa de obra" ocuparía 41: no deja "de" colgando.
+    expect(truncate('Gran parcela soleada con barbacoa de obra y vegetación', 40)).toBe(
+      'Gran parcela soleada con barbacoa',
+    );
+    expect(truncate('Cocina abierta', 14)).toBe('Cocina abierta');
+    expect(truncate('Cocina abierta, luminosa', 15)).toBe('Cocina abierta');
+    expect(truncate('Supercalifragilístico', 10)).toBe('Supercalif');
+    for (const max of [10, 20, 40, 60]) {
+      const out = truncate(
+        'Salón comedor con chimenea de leña y salida a terraza acristalada',
+        max,
+      );
+      expect(out.length).toBeLessThanOrEqual(max);
+      expect(
+        'Salón comedor con chimenea de leña y salida a terraza acristalada'.split(' '),
+      ).toEqual(expect.arrayContaining(out.split(' ')));
+    }
+  });
+
   it('limitWords no deja preposiciones colgando', () => {
     expect(limitWords('Cocina abierta con isla de mármol', 3)).toBe('Cocina abierta');
   });

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_BRAND_KIT } from '../schemas/brand-kit.js';
 import { normalizePlan } from '../rules/normalize-plan.js';
 import { applyReviewPatches, projectPlanForReview } from '../rules/review.js';
-import type { PlanVideoClip, ReelPlan } from '../schemas/reel-plan.js';
+import { reelPlanSchema, type PlanVideoClip, type ReelPlan } from '../schemas/reel-plan.js';
 import { reviewResponseSchema, reviewResultSchema, type ReviewResult } from '../schemas/review.js';
 
 const clip = (
@@ -50,6 +50,18 @@ function basePlan(over: Partial<ReelPlan> = {}): ReelPlan {
 
 const review = (patches: ReviewResult['patches']): ReviewResult => ({ approved: false, patches });
 
+/** Plan cuyo hook (patio) no es `hero`; `heroes` marca otros clips como `hero`. */
+function weakHookPlan(heroes: number[] = [3], over: Partial<ReelPlan> = {}): ReelPlan {
+  const plan = basePlan(over);
+  return {
+    ...plan,
+    clips: plan.clips.map((c, i) => ({
+      ...c,
+      importance: heroes.includes(i) ? 'hero' : 'standard',
+    })),
+  };
+}
+
 describe('projectPlanForReview', () => {
   it('proyecta solo lo necesario, con el hookTitle como rótulo del clip 0', () => {
     const view = projectPlanForReview(basePlan(), { heroItems: ['piscina'] });
@@ -93,8 +105,11 @@ describe('applyReviewPatches', () => {
     expect(out.applied).toEqual([]);
   });
 
-  it('reorder al hook: corte, hookTitle del nuevo hook (≤ 4 palabras), tope de 3 s y título del antiguo hook', () => {
-    const out = applyReviewPatches(basePlan(), review([{ op: 'reorder', order: [3, 0, 1, 2, 4] }]));
+  it('reorder al hook (actual no hero → nuevo hero): corte, hookTitle, tope de 3 s y título del antiguo hook', () => {
+    const out = applyReviewPatches(
+      weakHookPlan(),
+      review([{ op: 'reorder', order: [3, 0, 1, 2, 4] }]),
+    );
     const [hook, oldHook] = out.plan.clips;
     expect(hook!.room).toBe('piscina');
     expect(hook!.transitionIn).toBe('cut');
@@ -106,8 +121,42 @@ describe('applyReviewPatches', () => {
     expect(out.applied.some((a) => a.includes('hook recortado a 3 s'))).toBe(true);
   });
 
-  it('reorder que pone de hook un plano sin texto y sin editCopy se descarta', () => {
-    const out = applyReviewPatches(basePlan(), review([{ op: 'reorder', order: [2, 0, 1, 3, 4] }]));
+  it('reorder que intenta sustituir un hook que ya es hero se descarta entero', () => {
+    const plan = basePlan();
+    const out = applyReviewPatches(plan, review([{ op: 'reorder', order: [3, 0, 1, 2, 4] }]));
+    expect(out.plan.clips.map((c) => c.room)).toEqual(plan.clips.map((c) => c.room));
+    expect(out.plan.hookTitle).toBe('Patio al sol');
+    expect(out.applied).toEqual([]);
+    expect(out.warnings[0]).toMatch(/reorder descartado.*hook actual ya es hero/);
+  });
+
+  it('reorder que pone de hook un clip que no es hero se descarta', () => {
+    const out = applyReviewPatches(
+      weakHookPlan(),
+      review([{ op: 'reorder', order: [1, 0, 2, 3, 4] }]),
+    );
+    expect(out.plan.clips[0]!.room).toBe('patio');
+    expect(out.warnings[0]).toMatch(/reorder descartado.*clip 1\) no es hero/);
+  });
+
+  it('con un hook hero, un reorder que no toca la posición 0 se aplica', () => {
+    const out = applyReviewPatches(basePlan(), review([{ op: 'reorder', order: [0, 3, 1, 2, 4] }]));
+    expect(out.plan.clips.map((c) => c.room)).toEqual([
+      'patio',
+      'piscina',
+      'garaje',
+      'jardín',
+      'porche',
+    ]);
+    expect(out.plan.hookTitle).toBe('Patio al sol');
+    expect(out.applied).toEqual(['revisión: nuevo orden 0,3,1,2,4']);
+  });
+
+  it('reorder que pone de hook un plano hero sin texto y sin editCopy se descarta', () => {
+    const out = applyReviewPatches(
+      weakHookPlan([2]),
+      review([{ op: 'reorder', order: [2, 0, 1, 3, 4] }]),
+    );
     expect(out.plan.clips[0]!.room).toBe('patio');
     expect(out.plan.hookTitle).toBe('Patio al sol');
     expect(out.warnings[0]).toMatch(/reorder descartado.*no tiene rótulo/);
@@ -115,7 +164,7 @@ describe('applyReviewPatches', () => {
 
   it('con un editCopy válido el plano limpio puede ser hook y deja de ser clean_no_text', () => {
     const out = applyReviewPatches(
-      basePlan(),
+      weakHookPlan([2]),
       review([
         { op: 'editCopy', index: 2, title: 'Jardín con árboles frutales' },
         { op: 'reorder', order: [2, 0, 1, 3, 4] },
@@ -128,7 +177,7 @@ describe('applyReviewPatches', () => {
 
   it('quick_flash con un hook nuevo de menos de 2,4 s cae a full_centered', () => {
     const out = applyReviewPatches(
-      basePlan({ hookVariant: 'quick_flash' }),
+      weakHookPlan([4], { hookVariant: 'quick_flash' }),
       review([{ op: 'reorder', order: [4, 0, 1, 2, 3] }]),
     );
     expect(out.plan.clips[0]!.room).toBe('porche');
@@ -159,22 +208,6 @@ describe('applyReviewPatches', () => {
     const out = applyReviewPatches(plan, review([{ op: 'reorder', order: [0, 1, 3, 2] }]));
     expect(out.applied).toEqual([]);
     expect(out.warnings[0]).toMatch(/reorder descartado/);
-  });
-
-  it('trim solo recorta (nunca alarga ni baja de 1,2 s) y conserva el inicio', () => {
-    const out = applyReviewPatches(
-      basePlan(),
-      review([
-        { op: 'trim', index: 1, maxDurationSec: 1.8 },
-        { op: 'trim', index: 4, maxDurationSec: 3 },
-        { op: 'trim', index: 3, maxDurationSec: 0.8 },
-      ]),
-    );
-    expect(out.plan.clips[1]).toMatchObject({ startSec: 10, endSec: 11.8 });
-    expect(out.plan.clips[4]).toMatchObject({ startSec: 40, endSec: 41.6 });
-    expect(out.plan.clips[3]).toMatchObject({ startSec: 30, endSec: 33.4 });
-    expect(out.applied).toHaveLength(1);
-    expect(out.warnings).toHaveLength(2);
   });
 
   it('editCopy pasa los filtros de la pasada 1 (precio, cifras, evidencia)', () => {
@@ -218,9 +251,10 @@ describe('applyReviewPatches', () => {
   it('el resultado sigue validando con reelPlanSchema y registra los avisos en el plan', () => {
     const out = applyReviewPatches(
       basePlan(),
-      review([{ op: 'trim', index: 1, maxDurationSec: 2 }]),
+      review([{ op: 'editCopy', index: 1, title: 'Garaje para dos coches' }]),
     );
-    expect(out.plan.warnings).toContain('revisión: clip 1 recortado de 2.5 s a 2 s');
+    expect(reelPlanSchema.safeParse(out.plan).success).toBe(true);
+    expect(out.plan.warnings).toContain('revisión: copy del clip 1 → "Garaje para dos coches"');
   });
 });
 
@@ -234,17 +268,19 @@ describe('esquema de revisión', () => {
     };
     expect(json.$schema).toBeUndefined();
     expect(json.properties.patches.maxItems).toBe(3);
-    expect(json.properties.patches.items.properties.op.enum).toEqual([
-      'reorder',
-      'trim',
-      'editCopy',
-    ]);
+    expect(json.properties.patches.items.properties.op.enum).toEqual(['reorder', 'editCopy']);
+    expect(JSON.stringify(json)).not.toMatch(/trim|maxDurationSec/);
+  });
+  it('trim ya no existe: ni como operación ni como campo', () => {
+    const parse = (p: object) => reviewResultSchema.safeParse({ approved: false, patches: [p] });
+    expect(parse({ op: 'trim', index: 1, maxDurationSec: 2 }).success).toBe(false);
+    expect(parse({ op: 'editCopy', index: 1, title: 'x', maxDurationSec: 2 }).success).toBe(false);
   });
   it('rechaza más de 3 parches u operaciones desconocidas', () => {
     expect(
       reviewResultSchema.safeParse({ approved: true, patches: [{ op: 'delete' }] }).success,
     ).toBe(false);
-    const four = Array.from({ length: 4 }, () => ({ op: 'trim', index: 0, maxDurationSec: 2 }));
+    const four = Array.from({ length: 4 }, () => ({ op: 'editCopy', index: 0, title: 'x' }));
     expect(reviewResultSchema.safeParse({ approved: false, patches: four }).success).toBe(false);
   });
   it('un plan real normalizado se proyecta y revisa sin perder validez', () => {
