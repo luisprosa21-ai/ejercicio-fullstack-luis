@@ -5,3 +5,5 @@
 - Transiciones: prioriza `cut`; usa `fade` con moderación para marcar un cambio de acto o ambiente. Animación de texto por defecto `fade_in`.
 - Tono sobrio y aspiracional, sin mayúsculas sostenidas.
 - Rótulos discretos que dejen protagonismo a la imagen, colocados según la composición de cada plano.
+- Voz: léxico de materiales y arquitectura (piedra, roble, doble altura, carpintería), con cadencia de
+  revista: frases nominales pausadas, sin superlativos ni tono de oferta.

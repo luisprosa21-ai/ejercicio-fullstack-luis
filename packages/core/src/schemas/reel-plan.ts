@@ -38,8 +38,14 @@ export const aiPropertySchema = z
   .strict();
 
 const aiCopy = {
-  title: z.string().describe('Texto principal del clip, máx. 5 palabras'),
-  subtitle: z.string().describe('Texto secundario, máx. 4 palabras o vacío'),
+  title: z
+    .string()
+    .describe(
+      'Máx. 5 palabras anclado a un rasgo visible del plano (material, luz, vista, uso); nunca estancia + adjetivo genérico',
+    ),
+  subtitle: z
+    .string()
+    .describe('Máx. 4 palabras con otro detalle concreto del plano, o vacío; nunca relleno'),
 };
 
 const aiClipCommon = {

@@ -40,6 +40,16 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 
 - `title`: máximo 5 palabras, concreto y visual. Sin signos de exclamación.
 - `subtitle`: máximo 4 palabras o vacío. No repitas palabras del `title`.
+- Ancla cada `title` y `subtitle` a un rasgo observable de ESE plano: material, luz, vista, proporción,
+  uso concreto o conexión con otro espacio.
+- Prohibida la fórmula estancia + adjetivo comodín ("Salón luminoso", "Cocina moderna", "Amplia terraza",
+  "Zona de…"): nombrar la estancia no es copy, el espectador ya la ve.
+- Varía estructura y vocabulario entre clips del mismo reel: ningún adjetivo ni fórmula se repite.
+- Si un plano no da un detalle concreto que decir, va como `clean_no_text`; nunca texto de relleno.
+- Contraste de forma (los rasgos son ilustrativos: usa solo los que se vean en ESTE vídeo):
+  - Mal: "Salón luminoso" · Bien: "Luz de poniente sobre el parqué"
+  - Mal: "Cocina moderna" · Bien: "Isla de cuarzo junto al ventanal"
+  - Mal: "Zona de barbacoa" · Bien: "Barbacoa de obra a la sombra"
 - Prohibido: precio fuera de la end card, reclamos vacíos de anuncio ("oportunidad única", "no te lo pierdas")
   y cualquier equipamiento o cualidad que no se vea en el vídeo ni conste en los datos o en la nota.
 - Las cifras (m², habitaciones, baños) solo pueden aparecer si constan en los datos verificados.
