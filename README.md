@@ -55,12 +55,12 @@ Activa el interruptor **Modo demo** en la interfaz para probar la app sin API ke
 
 ## API
 
-| Método | Ruta | Respuesta |
-| --- | --- | --- |
-| GET | `/api/config` | `{ demoEnabled }` |
-| POST | `/api/check-key` (JSON: `apiKey`) | `{ ok: true }` o `{ error }` |
-| POST | `/api/process` (multipart: `apiKey` o `demo=true`, `propertyInfo`, `video`) | `202 { jobId }` |
-| GET | `/api/status/:jobId` | `{ status, progress, step, videoUrl, summary, error }` |
-| GET | `/api/video/:jobId[?download]` | `video/mp4` |
+| Método | Ruta                                                                        | Respuesta                                              |
+| ------ | --------------------------------------------------------------------------- | ------------------------------------------------------ |
+| GET    | `/api/config`                                                               | `{ demoEnabled }`                                      |
+| POST   | `/api/check-key` (JSON: `apiKey`)                                           | `{ ok: true }` o `{ error }`                           |
+| POST   | `/api/process` (multipart: `apiKey` o `demo=true`, `propertyInfo`, `video`) | `202 { jobId }`                                        |
+| GET    | `/api/status/:jobId`                                                        | `{ status, progress, step, videoUrl, summary, error }` |
+| GET    | `/api/video/:jobId[?download]`                                              | `video/mp4`                                            |
 
 Códigos de error: `INVALID_API_KEY`, `NO_CREDIT`, `RATE_LIMIT`, `MODEL_ACCESS`, `REGION_BLOCKED`, `AI_TIMEOUT`, `AI_UNAVAILABLE`, `AI_INVALID`, `UNSUPPORTED_FORMAT`, `FILE_TOO_LARGE`, `PROCESSING_ERROR`.

@@ -1,29 +1,33 @@
 {
   "name": "reels-inmobiliarios",
-  "version": "1.0.0",
+  "version": "2.0.0-alpha.0",
   "private": true,
-  "description": "Convierte vídeos inmobiliarios en bruto en Reels/TikTok 9:16 con FFmpeg y gpt-5.4 (BYOK)",
-  "main": "src/server.ts",
-  "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
-    "typecheck": "tsc --noEmit"
-  },
+  "description": "v2: reels inmobiliarios 9:16 con Gemini nativo, Remotion y toolkit FFmpeg determinista",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
-  "dependencies": {
-    "cors": "^2.8.5",
-    "express": "^5.1.0",
-    "multer": "^2.0.2",
-    "openai": "^7.65.0",
-    "tsx": "^4.20.0"
+  "scripts": {
+    "typecheck": "pnpm -r --parallel typecheck",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
+    "dev:api": "pnpm --filter @reels/api dev",
+    "dev:worker": "pnpm --filter @reels/worker dev",
+    "db:generate": "pnpm --filter @reels/db generate",
+    "db:migrate": "pnpm --filter @reels/db migrate"
   },
   "devDependencies": {
-    "@types/cors": "^2.8.19",
-    "@types/express": "^5.0.3",
-    "@types/multer": "^2.0.0",
-    "@types/node": "^20.19.0",
-    "typescript": "^5.9.0"
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
   }
 }
