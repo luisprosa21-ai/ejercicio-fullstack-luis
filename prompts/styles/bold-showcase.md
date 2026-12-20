@@ -6,5 +6,5 @@
 - Animación de texto por defecto `staggered`. Tono de impacto, apoyado en datos visibles o verificados.
   Se mostrará en mayúsculas sobre caja de color.
 - Rótulos rotundos y legibles, colocados según la composición de cada plano.
-- Voz: titulares de impacto con el rasgo en primer plano, verbos de acción o cifras verificadas
-  ("140 m² de jardín propio"). Frases nominales cortas, sin adjetivos de relleno.
+- Voz: titulares de impacto con el atractivo en primer plano, verbos de acción o cifras solo si constan en
+  los datos verificados. Frases nominales cortas, sin adjetivos de relleno.

@@ -41,11 +41,13 @@ const aiCopy = {
   title: z
     .string()
     .describe(
-      'Máx. 5 palabras anclado a un rasgo visible del plano (material, luz, vista, uso); nunca estancia + adjetivo genérico',
+      'Máx. 5 palabras: qué aporta el plano (uso, conexión, atractivo inconfundible); nunca estancia + adjetivo genérico, micro-inventario ni horas o especies no verificables',
     ),
   subtitle: z
     .string()
-    .describe('Máx. 4 palabras con otro detalle concreto del plano, o vacío; nunca relleno'),
+    .describe(
+      'Máx. 4 palabras de valor comercial o vacío; vacío antes que relleno o detalle inventado',
+    ),
 };
 
 const aiClipCommon = {

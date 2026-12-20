@@ -5,9 +5,10 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 
 ## Narrativa
 
-- El primer clip es el **hook**: tiene que detener el scroll en el primer segundo, con el plano de mayor
-  impacto visual o con un movimiento fluido de revelación hacia un gran atractivo real del inmueble.
-  Su texto es `hookTitle` (máximo 4 palabras).
+- El primer clip es el **hook**: tiene que detener el scroll en el primer segundo con el activo visual más
+  fuerte del inmueble (piscina, vistas, porche o salón principal), visible ya en ese primer segundo.
+  Nunca abras con una puerta, un pasillo, un acceso o un plano de transición, aunque sea el inicio del vídeo.
+  Su texto es `hookTitle` (máximo 4 palabras) y nombra ese activo.
 - Después, construye el arco narrativo que mejor cuente ESTE inmueble, con sentido espacial: que el espectador
   entienda cómo se conectan los espacios. No hay un orden fijo de estancias.
 - Cierra con el atractivo más memorable que no se haya usado en el hook.
@@ -19,7 +20,8 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
   - `full_centered`: texto desde el primer frame. Aporta cuando el mensaje del texto es el gancho.
   - `clean_reveal_side`: deja ver la imagen 0,5 s antes del texto. Aporta cuando la imagen engancha por sí sola.
   - `quick_flash`: punch-in de zoom y texto a los 0,3 s. Solo si el hook dura ≥ 2,4 s; si no, el sistema usa `full_centered`.
-- `importance`: `hero` solo en clips que muestran un atractivo `hero` del inventario o el hook; el resto, `standard`.
+- `importance`: `hero` solo en clips que muestran un atractivo `hero` del inventario; el resto, `standard`.
+  El hook debe ser uno de esos clips: si tu hook no muestra un atractivo `hero`, elige otro hook.
   Los `standard` tienen un tope de duración más corto según el estilo: no marques `hero` para alargar un plano.
 
 ## Inventario de valor
@@ -40,16 +42,18 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 
 - `title`: máximo 5 palabras, concreto y visual. Sin signos de exclamación.
 - `subtitle`: máximo 4 palabras o vacío. No repitas palabras del `title`.
-- Ancla cada `title` y `subtitle` a un rasgo observable de ESE plano: material, luz, vista, proporción,
-  uso concreto o conexión con otro espacio.
-- Prohibida la fórmula estancia + adjetivo comodín ("Salón luminoso", "Cocina moderna", "Amplia terraza",
-  "Zona de…"): nombrar la estancia no es copy, el espectador ya la ve.
-- Varía estructura y vocabulario entre clips del mismo reel: ningún adjetivo ni fórmula se repite.
-- Si un plano no da un detalle concreto que decir, va como `clean_no_text`; nunca texto de relleno.
-- Contraste de forma (los rasgos son ilustrativos: usa solo los que se vean en ESTE vídeo):
-  - Mal: "Salón luminoso" · Bien: "Luz de poniente sobre el parqué"
-  - Mal: "Cocina moderna" · Bien: "Isla de cuarzo junto al ventanal"
-  - Mal: "Zona de barbacoa" · Bien: "Barbacoa de obra a la sombra"
+- El rótulo cuenta qué aporta el plano al comprador (un uso, una conexión entre espacios, un atractivo),
+  no lo que contiene. No es obligatorio que cada clip lleve texto ni un detalle físico.
+- Nombra un elemento o material solo si es inconfundible y tiene valor comercial ("Barbacoa de obra",
+  "Porche cubierto"); nunca micro-inventario ("puerta metálica y adoquines", "grava blanca").
+- Prohibido inferir lo que no se puede verificar: horas del día ("luz de mañana", "tardes de sol"),
+  especies de plantas ("limonero", "olivo") o materiales que no se distingan con certeza.
+- Prohibida la fórmula estancia + adjetivo comodín ("Salón luminoso", "Cocina moderna", "Zona de…").
+- Varía estructura y vocabulario entre clips: ningún adjetivo ni fórmula se repite en el reel.
+- Si un plano no tiene un rasgo claro que aportar: `clean_no_text`, o `subtitle` vacío. Nunca relleno.
+- Contraste (ilustrativo: usa solo lo que se vea en ESTE vídeo):
+  - Mal: "Salón luminoso" · Bien: "Salón abierto a la terraza"
+  - Mal: "Zona de barbacoa" · Bien: "Barbacoa de obra junto al porche"
 - Prohibido: precio fuera de la end card, reclamos vacíos de anuncio ("oportunidad única", "no te lo pierdas")
   y cualquier equipamiento o cualidad que no se vea en el vídeo ni conste en los datos o en la nota.
 - Las cifras (m², habitaciones, baños) solo pueden aparecer si constan en los datos verificados.
