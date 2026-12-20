@@ -17,7 +17,8 @@ export const PROMPT_FILES = {
 } as const;
 
 export function readLayer(relativePath: string): string {
-  return readFileSync(new URL(relativePath, import.meta.url), 'utf8').trim();
+  // Normaliza CRLF → LF: la huella y el prompt deben ser idénticos en Windows y Linux.
+  return readFileSync(new URL(relativePath, import.meta.url), 'utf8').replace(/\r\n?/g, '\n').trim();
 }
 
 export function allLayerPaths(): string[] {
