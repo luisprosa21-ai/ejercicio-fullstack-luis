@@ -65,20 +65,42 @@ const PART_WORDS =
 const FIGURE_RE =
   /(\d[\d.,]*|un|una|dos|tres|cuatro|cinco|seis)\s*(m2|m²|metros|habs?\b|habitaci[oó]n(?:es)?|dormitorios?|baños?)/giu;
 
-/** Cifras con unidad que contradicen los datos resueltos del inmueble. */
-export function figureMismatches(text: string, facts: PropertyFacts): string[] {
+type FigureUnit = 'm2' | 'baths' | 'rooms';
+
+function figureUnit(raw: string): FigureUnit {
+  const unit = fold(raw);
+  return unit.startsWith('m') ? 'm2' : unit.startsWith('ba') ? 'baths' : 'rooms';
+}
+
+function parseFigure(value: string, unit: FigureUnit): number | null {
+  return unit === 'm2' ? parseSpanishNumber(value) : parseCount(value);
+}
+
+/** Cifras con unidad que aparecen literalmente en la nota del comercial (p. ej. "parcela de 611 m²"). */
+function noteFigures(note: string): { n: number; unit: FigureUnit }[] {
+  return [...note.matchAll(FIGURE_RE)].flatMap((m) => {
+    const unit = figureUnit(m[2] ?? '');
+    const n = parseFigure(m[1] ?? '', unit);
+    return n === null ? [] : [{ n, unit }];
+  });
+}
+
+/**
+ * Cifras con unidad que contradicen los datos resueltos del inmueble.
+ * Una cifra que consta literalmente en la `note` (misma cifra y unidad) siempre se acepta.
+ */
+export function figureMismatches(text: string, facts: PropertyFacts, note = ''): string[] {
   const out: string[] = [];
+  const fromNote = noteFigures(note);
   // Contexto sin las propias cifras: "2 baños y 3 habitaciones" no es una cifra parcial.
   const partial = PART_WORDS.test(fold(text.replace(FIGURE_RE, ' ')));
   for (const m of text.matchAll(FIGURE_RE)) {
-    const unit = fold(m[2] ?? '');
-    const n = unit.startsWith('m') ? parseSpanishNumber(m[1] ?? '') : parseCount(m[1] ?? '');
+    const unit = figureUnit(m[2] ?? '');
+    const n = parseFigure(m[1] ?? '', unit);
     if (n === null) continue;
-    const expected = unit.startsWith('m')
-      ? facts.areaM2
-      : unit.startsWith('ba')
-        ? facts.bathrooms
-        : facts.rooms;
+    if (fromNote.some((f) => f.unit === unit && Math.abs(f.n - n) <= 0.5)) continue;
+    const expected =
+      unit === 'm2' ? facts.areaM2 : unit === 'baths' ? facts.bathrooms : facts.rooms;
     if (expected === undefined) {
       out.push(m[0]);
       continue;
@@ -93,6 +115,8 @@ export interface CopyContext {
   facts: PropertyFacts;
   /** Texto con lo que consta como visible o declarado (nota + inventario). */
   evidence: string;
+  /** Nota literal del comercial: respalda cifras parciales (p. ej. superficie de parcela). */
+  note?: string;
 }
 
 /** Limpia un texto de rótulo; devuelve '' si debe descartarse, con el motivo. */
@@ -108,7 +132,7 @@ export function cleanLabel(
   if (isPortalCliche(text)) return { text: '', reason: 'cliché de portal' };
   const off = offCameraMention(text, ctx.evidence);
   if (off) return { text: '', reason: `menciona "${off}" sin evidencia` };
-  const mismatch = figureMismatches(text, ctx.facts);
+  const mismatch = figureMismatches(text, ctx.facts, ctx.note);
   if (mismatch.length > 0) return { text: '', reason: `cifra no verificada "${mismatch[0]}"` };
   return { text: limitWords(text, maxWords), reason: null };
 }

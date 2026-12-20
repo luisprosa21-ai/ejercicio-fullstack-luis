@@ -56,6 +56,16 @@ describe('copy', () => {
     expect(figureMismatches('Casa de 90 m²', house)).toEqual(['90 m²']);
     expect(figureMismatches('2 baños y 3 habitaciones', house)).toEqual(['3 habitaciones']);
   });
+  it('acepta cifras parciales o de parcela que constan literalmente en la nota', () => {
+    const note = 'Casa en Creixell. 342 m² en una parcela de 611 m², con 4 habitaciones.';
+    expect(figureMismatches('Parcela de 611 m²', { areaM2: 342 }, note)).toEqual([]);
+    expect(figureMismatches('Parcela de 611 m²', {}, note)).toEqual([]);
+    expect(figureMismatches('Parcela de 611 m²', { areaM2: 342 })).toEqual(['611 m²']);
+    expect(figureMismatches('Parcela de 700 m²', { areaM2: 342 }, note)).toEqual(['700 m²']);
+    expect(figureMismatches('611 habitaciones', { rooms: 4 }, note)).toEqual(['611 habitaciones']);
+    const ctx = { facts: { areaM2: 342 }, evidence: note, note };
+    expect(cleanLabel('Parcela de 611 m²', 5, ctx).reason).toBeNull();
+  });
   it('isPortalCliche solo veta spam inequívoco', () => {
     const ctx = { facts, evidence: '' };
     expect(cleanLabel('Llame ya', 5, ctx).reason).toMatch(/cliché/);

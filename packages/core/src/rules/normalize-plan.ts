@@ -121,7 +121,7 @@ export function normalizePlan(raw: unknown, ctx: NormalizeContext): ReelPlan {
     ...ai.valueInventory.map((v) => v.item),
     ...ai.clips.map((c) => c.room),
   ].join(' \n ');
-  const copyCtx: CopyContext = { facts, evidence };
+  const copyCtx: CopyContext = { facts, evidence, note };
 
   const cleanCopy = <C extends PlanClip>(clip: C, i: number): C => {
     const t = cleanLabel(clip.title, COPY_LIMITS.titleWords, copyCtx);

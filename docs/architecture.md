@@ -28,24 +28,27 @@ leyendo `QueueEvents` de BullMQ, y el estado persistente vive en la tabla `jobs`
 
 ## 2. Decisiones cerradas
 
-| Tema                     | Decisión v2                                                                           | Motivo (ver `v1-audit.md`)                             |
-| ------------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Entradas                 | `MediaSource`: 1 vídeo **o** 3–30 fotos                                               | v1 solo aceptaba 1 vídeo (§7.1)                        |
-| Metadatos                | `facts` estructurados opcionales + `note` libre; `facts` > `note` > IA                | v1 dependía de regex sobre texto libre (§7.6)          |
-| IA                       | Solo Gemini (`@google/genai`): Files API para vídeo, `inlineData` para fotos          | Se elimina OpenAI BYOK y los 40 frames (§7.9)          |
-| Esquema IA               | `responseJsonSchema` generado desde Zod (`geminiResponseSchema()`)                    | v1 mantenía un JSON Schema manual + `toGeminiSchema()` |
-| Render                   | Solo Remotion. FFmpeg = toolkit                                                       | Divergencias entre motores (§5.2, §7.5)                |
-| Etalonaje                | Por estilo, aplicado en el preprocesado FFmpeg                                        | v1 ignoraba `style.grade` en Remotion (§7.3)           |
-| `bold_showcase`          | Plantilla propia (`wipe`, rótulo `boxed`, Archivo Black)                              | v1 lo mapeaba a `urban_dynamic` (§7.2)                 |
-| Hook                     | `clips[0].textLayout` se respeta siempre; `hookVariant` solo gobierna el _timing_     | Conflicto layout/variante (§7.4)                       |
-| Anti-monotonía           | 5,5 s en la misma estancia (prompt y código alineados)                                | Prompt 4 s vs código 5,5 s (§7.8)                      |
-| `music_mood`             | Eliminado; solo `musicId`                                                             | Campo sin uso (§7.10)                                  |
-| Watermark                | Token del `BrandKit` (`watermark: boolean`)                                           | No configurable en v1 (§7.11)                          |
-| Colores                  | 4 roles con validación WCAG (ver §4)                                                  | Semántica ambigua (§7.7)                               |
-| Textos de planos limpios | Nunca se borran del plan; Remotion no los pinta                                       | Borrado destructivo en v1 (§5.2)                       |
-| Precio                   | `showPrice = brandKit.showPrice && precio válido`; `detailsLine` siempre determinista | Precios sin moneda descartados (§5.3)                  |
-| Avisos                   | Todos en `ReelPlan.warnings` y en el job                                              | Avisos perdidos (§5.3)                                 |
-| Estado                   | PostgreSQL + BullMQ (persistente, multi-proceso)                                      | Estado 100 % en memoria                                |
+| Tema                     | Decisión v2                                                                                                                                                      | Motivo (ver `v1-audit.md`)                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Entradas                 | `MediaSource`: 1 vídeo **o** 3–30 fotos                                                                                                                          | v1 solo aceptaba 1 vídeo (§7.1)                        |
+| Metadatos                | `facts` estructurados opcionales + `note` libre; `facts` > `note` > IA                                                                                           | v1 dependía de regex sobre texto libre (§7.6)          |
+| IA                       | Solo Gemini (`@google/genai`): Files API para vídeo, `inlineData` para fotos                                                                                     | Se elimina OpenAI BYOK y los 40 frames (§7.9)          |
+| Esquema IA               | `responseJsonSchema` generado desde Zod (`geminiResponseSchema()`)                                                                                               | v1 mantenía un JSON Schema manual + `toGeminiSchema()` |
+| Render                   | Solo Remotion. FFmpeg = toolkit                                                                                                                                  | Divergencias entre motores (§5.2, §7.5)                |
+| Etalonaje                | Por estilo, aplicado en el preprocesado FFmpeg                                                                                                                   | v1 ignoraba `style.grade` en Remotion (§7.3)           |
+| `bold_showcase`          | Plantilla propia (`wipe`, rótulo `boxed`, Archivo Black)                                                                                                         | v1 lo mapeaba a `urban_dynamic` (§7.2)                 |
+| Hook                     | `clips[0].textLayout` se respeta siempre; `hookVariant` solo gobierna el _timing_                                                                                | Conflicto layout/variante (§7.4)                       |
+| Anti-monotonía           | 5,5 s en la misma estancia (prompt y código alineados)                                                                                                           | Prompt 4 s vs código 5,5 s (§7.8)                      |
+| `music_mood`             | Eliminado; solo `musicId`                                                                                                                                        | Campo sin uso (§7.10)                                  |
+| Watermark                | Token del `BrandKit` (`watermark: boolean`)                                                                                                                      | No configurable en v1 (§7.11)                          |
+| Colores                  | 4 roles con validación WCAG (ver §4)                                                                                                                             | Semántica ambigua (§7.7)                               |
+| Textos de planos limpios | Nunca se borran del plan; Remotion no los pinta                                                                                                                  | Borrado destructivo en v1 (§5.2)                       |
+| Dirección de arte        | Solo guardarraíles de contrato: hook en `cut` y con texto, transición del vocabulario de Remotion. Sin cuotas de `clean_no_text`, swaps ni topes de transiciones | Sobreescrituras silenciosas del criterio de la IA      |
+| Metraje                  | Nunca se inventa: los clips solo se recortan (giro, tope de estilo, solape); por debajo de 1,2 s se descartan                                                    | Alargar `endSec` metía giros y frames descartados      |
+| Inventario `hero`        | Un atractivo `hero` sin clip genera un aviso; no se insertan clips sintéticos                                                                                    | Rescates artificiales de `valueInventory`              |
+| Precio                   | `showPrice = brandKit.showPrice && precio válido`; `detailsLine` siempre determinista                                                                            | Precios sin moneda descartados (§5.3)                  |
+| Avisos                   | Todos en `ReelPlan.warnings` y en el job                                                                                                                         | Avisos perdidos (§5.3)                                 |
+| Estado                   | PostgreSQL + BullMQ (persistente, multi-proceso)                                                                                                                 | Estado 100 % en memoria                                |
 
 ## 3. Contratos (Zod, `@reels/core`)
 
@@ -72,15 +75,16 @@ Flujo de transformación: `AiPlan --normalizePlan()--> ReelPlan --planToProps()-
 | `textOnAccent` | Texto sobre `accentColor`                    | contraste ≥ 4,5:1 con `accentColor` (WCAG AA)    |
 
 `fonts` y `labelStyle` son opcionales: si faltan se usan los del estilo (`STYLES[id].defaultFonts`/`defaultLabelStyle`).
-Los 4 estilos (`styles.ts`) definen ritmo, transiciones, layouts, etalonaje, zoom y velo; el `BrandKit` define la identidad.
+Los 4 estilos (`styles.ts`) definen ritmo, transición por defecto, ciclo de layouts de respaldo, etalonaje, zoom y velo;
+el `BrandKit` define la identidad. Las transiciones y layouts de cada clip los decide Gemini (guiado por el prompt del estilo).
 Así un cliente cambia de imagen sin duplicar plantillas.
 
-| Estilo             | Clip (s) | Transiciones                  | Rótulo                  | Tipografía                           |
-| ------------------ | -------- | ----------------------------- | ----------------------- | ------------------------------------ |
-| `editorial_luxury` | 2,5–4,0  | cut, fade (12 f)              | plain                   | Playfair Display + Plus Jakarta Sans |
-| `urban_dynamic`    | 1,5–2,8  | cut, slide (8 f, máx. 2)      | pill                    | Montserrat + Inter                   |
-| `warm_minimal`     | 2,0–3,5  | cut, fade (9 f)               | plain + línea de acento | Cormorant Garamond + DM Sans         |
-| `bold_showcase`    | 1,5–2,8  | cut, wipe, fade (8 f, máx. 2) | boxed                   | Archivo Black + Archivo              |
+| Estilo             | Clip (s) | Transición por defecto | Rótulo                  | Tipografía                           |
+| ------------------ | -------- | ---------------------- | ----------------------- | ------------------------------------ |
+| `editorial_luxury` | 2,5–4,0  | fade (12 f)            | plain                   | Playfair Display + Plus Jakarta Sans |
+| `urban_dynamic`    | 1,5–2,8  | slide (8 f)            | pill                    | Montserrat + Inter                   |
+| `warm_minimal`     | 2,0–3,5  | fade (9 f)             | plain + línea de acento | Cormorant Garamond + DM Sans         |
+| `bold_showcase`    | 1,5–2,8  | wipe (8 f)             | boxed                   | Archivo Black + Archivo              |
 
 ## 5. Prompts por capas
 

@@ -4,10 +4,10 @@ Recibes UN vídeo bruto continuo grabado con móvil recorriendo el inmueble.
 
 - Los tiempos `startSec`/`endSec` y `atSec` son segundos sobre ese vídeo, con 2 decimales.
 - Elige tramos estables: evita barridos rápidos, desenfoques, giros bruscos, reflejos del operador y personas.
-- Cada clip necesita un punto focal claro (arquitectura, una estancia con profundidad, vistas, jardín).
-  Descarta planos vacíos de vallas, mallas, muros o suelo.
+- Cada clip necesita un punto focal inequívoco y una composición limpia.
+  Descarta planos muertos: suelo, muros lisos, vallas o mallas perimetrales.
 - Si un tramo termina en un giro de cámara, marca `endsOnTurn: true` (el sistema recortará el final).
-- Filtra por valor visual: descarta zonas anodinas o comunes (rellanos, portal, escaleras comunitarias,
-  cuartos técnicos, lavaderos). Un acceso o un garaje privado sí puede entrar si aporta amplitud,
-  privacidad o narrativa.
+- Descarta zonas puramente técnicas o comunes sin valor (rellanos, escaleras comunitarias, cuartos de contadores).
+  Cualquier espacio secundario o de tránsito solo entra si su calidad visual o su valor narrativo compite al
+  mismo nivel que el resto del montaje.
 - Ten en cuenta el audio solo como contexto: los datos hablados NO prevalecen sobre los datos verificados.

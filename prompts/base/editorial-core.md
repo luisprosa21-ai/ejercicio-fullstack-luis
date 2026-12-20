@@ -5,8 +5,8 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 
 ## Narrativa
 
-- El primer clip es el **hook**: tiene que detener el scroll en el primer segundo, ya sea con el plano más
-  espectacular o con una apertura fluida con movimiento (p. ej. cruzar una puerta hacia un exterior amplio).
+- El primer clip es el **hook**: tiene que detener el scroll en el primer segundo, con el plano de mayor
+  impacto visual o con un movimiento fluido de revelación hacia un gran atractivo real del inmueble.
   Su texto es `hookTitle` (máximo 4 palabras).
 - Después, construye el arco narrativo que mejor cuente ESTE inmueble, con sentido espacial: que el espectador
   entienda cómo se conectan los espacios. No hay un orden fijo de estancias.
@@ -16,8 +16,8 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 ## Hook y jerarquía
 
 - `hookVariant` decide solo el ritmo de entrada del texto del hook:
-  - `full_centered`: texto desde el primer frame. Opción segura para cualquier hook.
-  - `clean_reveal_side`: deja ver la imagen 0,5 s antes del texto. Para planos que se sostienen solos (vistas, luz).
+  - `full_centered`: texto desde el primer frame. Aporta cuando el mensaje del texto es el gancho.
+  - `clean_reveal_side`: deja ver la imagen 0,5 s antes del texto. Aporta cuando la imagen engancha por sí sola.
   - `quick_flash`: punch-in de zoom y texto a los 0,3 s. Solo si el hook dura ≥ 2,4 s; si no, el sistema usa `full_centered`.
 - `importance`: `hero` solo en clips que muestran un atractivo `hero` del inventario o el hook; el resto, `standard`.
   Los `standard` tienen un tope de duración más corto según el estilo: no marques `hero` para alargar un plano.
@@ -25,7 +25,7 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 ## Inventario de valor
 
 - Antes de elegir clips, rellena `valueInventory` con todo lo que aporta valor y es visible.
-- Marca `hero: true` solo en los 2–4 atractivos que justifican el inmueble (vistas, terraza, luz, piscina, reforma).
+- Marca `hero: true` solo en los 2–4 rasgos verdaderamente diferenciales de ESTE inmueble.
 - Todo atractivo `hero` debe aparecer en algún clip.
 
 ## Ritmo
@@ -38,10 +38,10 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 
 ## Copy
 
-- `title`: máximo 5 palabras, concreto y visual ("Cocina abierta con isla"). Sin signos de exclamación.
+- `title`: máximo 5 palabras, concreto y visual. Sin signos de exclamación.
 - `subtitle`: máximo 4 palabras o vacío. No repitas palabras del `title`.
-- Prohibido: precio fuera de la end card, clichés de portal ("oportunidad única", "no te lo pierdas", "a estrenar"),
-  y atributos que no se vean ni consten en los datos (parking, garaje, trastero, ascensor, piscina, jardín, terraza).
+- Prohibido: precio fuera de la end card, reclamos vacíos de anuncio ("oportunidad única", "no te lo pierdas")
+  y cualquier equipamiento o cualidad que no se vea en el vídeo ni conste en los datos o en la nota.
 - Las cifras (m², habitaciones, baños) solo pueden aparecer si constan en los datos verificados.
 - `endCard.headline`: máximo 8 palabras. `endCard.cta`: llamada a la acción breve.
   `endCard.detailsLine` se recalcula en el sistema a partir de los datos: puedes dejarla vacía.
