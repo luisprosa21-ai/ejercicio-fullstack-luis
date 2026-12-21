@@ -12,6 +12,9 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 - Después, construye el arco narrativo que mejor cuente ESTE inmueble, con sentido espacial: que el espectador
   entienda cómo se conectan los espacios. No hay un orden fijo de estancias.
 - Cierra con el atractivo más memorable que no se haya usado en el hook.
+- Al elegir planos y qué tramo recortar, prioriza encuadres amplios, entrada de luz natural y conexión con
+  el exterior (terrazas, balcones, ventanales, vistas) frente a espacios cerrados o secundarios (baños,
+  garajes, pasillos). No tienes que cubrir todas las estancias del inventario (los `hero` sí).
 - Objetivo de duración del cuerpo: 20–25 s. Nunca más de 38 s ni más de 12 clips.
 
 ## Hook y jerarquía

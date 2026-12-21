@@ -39,16 +39,37 @@ const DANGLING = new Set([
   'hacia',
 ]);
 
-/** Recorta a `max` palabras sin dejar artículos ni preposiciones colgando. */
+/** Número suelto ("2", "1.200", "3,5"): tras un corte ha perdido la palabra que cuantificaba. */
+const BARE_NUMBER = /^\d+(?:[.,]\d+)*$/u;
+
+/**
+ * Limpia el final de un texto recortado: quita artículos, preposiciones, conjunciones y números
+ * que se han quedado sin su sustantivo ("85 m² y 2" → "85 m²"). Si no queda nada con sentido,
+ * devuelve cadena vacía (mejor sin texto que con un residuo).
+ */
+function tidyCut(list: string[]): string {
+  const out = [...list];
+  for (;;) {
+    const last = out[out.length - 1];
+    if (last === undefined) break;
+    const bare = last.replace(/[\s,;:·-]+$/u, '');
+    if (bare && !DANGLING.has(fold(bare)) && !BARE_NUMBER.test(bare)) break;
+    out.pop();
+  }
+  return out.join(' ').replace(/[\s,;:·-]+$/u, '');
+}
+
+/** Recorta a `max` palabras sin dejar artículos, preposiciones ni números colgando. */
 export function limitWords(text: string, max: number): string {
-  const list = words(text).slice(0, max);
-  while (list.length > 1 && DANGLING.has(fold(list[list.length - 1] ?? ''))) list.pop();
-  return list.join(' ').replace(/[\s,;:·-]+$/u, '');
+  const all = words(text);
+  if (all.length > max) return tidyCut(all.slice(0, max));
+  while (all.length > 1 && DANGLING.has(fold(all[all.length - 1] ?? ''))) all.pop();
+  return all.join(' ').replace(/[\s,;:·-]+$/u, '');
 }
 
 /**
- * Recorta a `max` caracteres por palabra completa, sin dejar artículos ni preposiciones
- * colgando. Solo corta dentro de una palabra si la primera ya supera `max` (no hay otra forma
+ * Recorta a `max` caracteres por palabra completa, sin dejar artículos, preposiciones ni
+ * números colgando. Solo corta dentro de una palabra si la primera ya supera `max` (no hay otra forma
  * de respetar el límite del esquema).
  */
 export function truncate(text: string, max: number): string {
@@ -57,7 +78,5 @@ export function truncate(text: string, max: number): string {
   const head = t.slice(0, max + 1);
   const space = head.search(/\s\S*$/u);
   if (space <= 0) return t.slice(0, max).trimEnd();
-  const list = words(head.slice(0, space));
-  while (list.length > 1 && DANGLING.has(fold(list[list.length - 1] ?? ''))) list.pop();
-  return list.join(' ').replace(/[\s,;:·-]+$/u, '');
+  return tidyCut(words(head.slice(0, space)));
 }

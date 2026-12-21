@@ -48,6 +48,16 @@ describe('copy', () => {
   it('limitWords no deja preposiciones colgando', () => {
     expect(limitWords('Cocina abierta con isla de mármol', 3)).toBe('Cocina abierta');
   });
+  it('un corte no deja números ni conjunciones sueltos (y vacía si no queda sentido)', () => {
+    // Caso real de Vilanova: subtitle de 4 palabras.
+    expect(limitWords('85 m² y 2 habitaciones', 4)).toBe('85 m²');
+    expect(limitWords('Garaje para 2 coches', 3)).toBe('Garaje');
+    expect(limitWords('Jardín de 1.200 m² privado', 3)).toBe('Jardín');
+    expect(limitWords('2 y 3 dormitorios', 2)).toBe('');
+    expect(truncate('Terraza de 40 m² con vistas', 13)).toBe('Terraza');
+    // Sin corte, una cifra final con sentido se conserva.
+    expect(limitWords('Dormitorios: 2', 4)).toBe('Dormitorios: 2');
+  });
   it('rechaza precio, clichés, cifras falsas y atributos sin evidencia', () => {
     const ctx = { facts, evidence: 'terraza' };
     expect(cleanLabel('Solo 245.000 €', 5, ctx).reason).toMatch(/precio/);
