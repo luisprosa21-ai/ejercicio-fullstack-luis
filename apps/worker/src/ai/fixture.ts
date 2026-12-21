@@ -1,5 +1,5 @@
 import type { AiPhotoPlan, AiVideoPlan } from '@reels/core';
-import { KEN_BURNS, STYLES } from '@reels/core';
+import { CLIP_MAX_SEC, KEN_BURNS } from '@reels/core';
 import type { PlanRequest, PlanResponse, Planner } from './planner.js';
 
 /**
@@ -46,7 +46,7 @@ export function createFixturePlanner(): Planner {
       if (req.media.kind === 'video') {
         const d = req.media.durationSec;
         const n = Math.max(1, Math.min(6, Math.floor((d * 0.9) / 3)));
-        const len = Math.min(STYLES[style].clipDuration.max, (d * 0.9) / n);
+        const len = Math.min(CLIP_MAX_SEC, (d * 0.9) / n);
         const plan: AiVideoPlan = {
           ...common,
           valueInventory: [

@@ -1,7 +1,7 @@
 ## Estilo `editorial_luxury`
 
 - Estética editorial y serena: ritmo pausado, planos largos, sensación de calma y exclusividad.
-- Clips de 2,5 a 4,0 s; hook de hasta 3,0 s.
+- Ritmo pausado: deja respirar los planos amplios y los movimientos lentos hasta que terminen.
 - Transiciones: prioriza `cut`; usa `fade` con moderación para marcar un cambio de acto o ambiente. Animación de texto por defecto `fade_in`.
 - Tono sobrio y aspiracional, sin mayúsculas sostenidas.
 - Rótulos discretos que dejen protagonismo a la imagen, colocados según la composición de cada plano.

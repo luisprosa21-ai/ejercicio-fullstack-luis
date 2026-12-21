@@ -1,6 +1,6 @@
 import type { PlanVideoClip } from '../schemas/reel-plan.js';
 import type { StyleSpec } from '../styles.js';
-import { MAX_CLIPS, MAX_TOTAL_SEC } from '../timeline.js';
+import { CLIP_MAX_SEC, CLIP_MIN_SEC, HOOK_MAX_SEC, MAX_CLIPS, MAX_TOTAL_SEC } from '../timeline.js';
 import { fold } from './text.js';
 
 /** Constantes editoriales deterministas preservadas de v1. */
@@ -9,20 +9,23 @@ export const VIDEO_RULES = {
   turnTrimSec: 0.4,
   maxOverlapSec: 0.3,
   /** Mínimo técnico duro: por debajo el clip se descarta (nunca se alarga). */
-  minClipSec: 1.2,
+  minClipSec: CLIP_MIN_SEC,
   mergeGapSec: 1.2,
   jumpCutGapSec: 3,
-  sameRoomMaxSec: 5.5,
+  /** Racha máxima en la misma estancia: ≥ CLIP_MAX_SEC para no partir nunca un barrido continuo. */
+  sameRoomMaxSec: 9,
   sameRoomWindowSec: 8,
-  mainRoomShare: 0.3,
+  mainRoomShare: 0.5,
   coverToleranceSec: 1,
 } as const;
 
+/** Topes anchos de clips por tipo de estancia (el resto: 2 por estancia distinta). */
 const ROOM_CAPS: Partial<Record<PlanVideoClip['roomType'], number>> = {
-  living: 2,
-  kitchen: 1,
+  living: 3,
+  kitchen: 2,
   bathroom: 1,
 };
+const DEFAULT_ROOM_CAP = 2;
 
 export interface VideoClipDraft extends PlanVideoClip {
   endsOnTurn: boolean;
@@ -43,12 +46,8 @@ export interface VideoClipContext {
 const dur = (c: { startSec: number; endSec: number }) => c.endSec - c.startSec;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function maxFor(clip: PlanVideoClip, index: number, style: StyleSpec): number {
-  if (index === 0) return Math.min(style.hookMaxSec, style.clipDuration.max);
-  if (clip.importance === 'standard' && style.secondaryMaxSec !== null) {
-    return Math.min(style.secondaryMaxSec, style.clipDuration.max);
-  }
-  return style.clipDuration.max;
+function maxFor(index: number): number {
+  return index === 0 ? HOOK_MAX_SEC : CLIP_MAX_SEC;
 }
 
 /**
@@ -96,7 +95,7 @@ function fallbackClips(
   template: PlanVideoClip | undefined,
 ): PlanVideoClip[] {
   const { durationSec, style } = ctx;
-  const mid = (style.clipDuration.min + style.clipDuration.max) / 2;
+  const mid = 3;
   const usable = durationSec * 0.9;
   const n = Math.max(1, Math.min(6, Math.floor(usable / mid)));
   const len = Math.min(mid, usable / n);
@@ -125,11 +124,11 @@ export function sanitizeVideoClips(
   drafts: readonly VideoClipDraft[],
   ctx: VideoClipContext,
 ): { clips: PlanVideoClip[]; warnings: string[] } {
-  const { durationSec, style } = ctx;
+  const { durationSec } = ctx;
   const warnings: string[] = [];
   const R = VIDEO_RULES;
 
-  // 1. Rango, giros y duración por estilo.
+  // 1. Rango, giros y barandillas de duración.
   let clips: PlanVideoClip[] = [];
   drafts.forEach((d, i) => {
     const start = Math.max(0, Math.min(d.startSec, d.endSec));
@@ -140,7 +139,7 @@ export function sanitizeVideoClips(
     }
     // Nunca se inventa metraje: solo se recorta (giro final, tope de estilo).
     if (d.endsOnTurn) end -= R.turnTrimSec;
-    const max = maxFor(d, clips.length, style);
+    const max = maxFor(clips.length);
     if (end - start > max) end = start + max;
     if (end - start < R.minClipSec) {
       warnings.push(`clip ${i}: descartado por durar menos de ${R.minClipSec} s`);
@@ -159,7 +158,7 @@ export function sanitizeVideoClips(
       if (
         gap >= 0 &&
         gap <= R.mergeGapSec &&
-        c.endSec - prev.startSec <= maxFor(prev, merged.length - 1, style)
+        c.endSec - prev.startSec <= maxFor(merged.length - 1)
       ) {
         prev.endSec = c.endSec;
         if (c.importance === 'hero') prev.importance = 'hero';
@@ -179,13 +178,13 @@ export function sanitizeVideoClips(
   }
   clips = merged;
 
-  // 3. Topes por tipo de estancia (salón 2, cocina 1, baño 1, resto 1 por estancia distinta).
+  // 3. Topes anchos por tipo de estancia (salón 3, cocina 2, baño 1, resto 2 por estancia).
   const counts = new Map<string, number>();
   clips = clips.filter((c, i) => {
     if (i === 0 || c.roomType === 'exterior') return true;
     const cap = ROOM_CAPS[c.roomType];
     const key = cap === undefined ? roomKey(c) : c.roomType;
-    const limit = cap ?? 1;
+    const limit = cap ?? DEFAULT_ROOM_CAP;
     const n = (counts.get(key) ?? 0) + 1;
     counts.set(key, n);
     if (n > limit) {
@@ -195,7 +194,7 @@ export function sanitizeVideoClips(
     return true;
   });
 
-  // 4. Anti-monotonía: rachas en la misma estancia ≤ 5,5 s.
+  // 4. Anti-monotonía: rachas de clips seguidos en la misma estancia ≤ 9 s.
   for (let i = 1; i < clips.length; i++) {
     const prev = clips[i - 1]!;
     const c = clips[i]!;
@@ -210,7 +209,7 @@ export function sanitizeVideoClips(
     }
   }
 
-  // 5. Salón-comedor ≤ 30 % del metraje.
+  // 5. Salón-comedor ≤ 50 % del metraje.
   const total = () => clips.reduce((a, c) => a + dur(c), 0);
   const living = () => clips.filter((c) => c.roomType === 'living').reduce((a, c) => a + dur(c), 0);
   for (let i = clips.length - 1; i > 0 && living() > total() * R.mainRoomShare; i--) {
@@ -241,7 +240,7 @@ export function sanitizeVideoClips(
   while (total() > MAX_TOTAL_SEC && clips.length > 1) {
     const last = clips[clips.length - 1]!;
     const over = total() - MAX_TOTAL_SEC;
-    if (dur(last) - over >= style.clipDuration.min) {
+    if (dur(last) - over >= CLIP_MIN_SEC) {
       last.endSec = round2(last.endSec - over);
     } else {
       const idx = clips.findLastIndex((c, i) => i > 0 && c.importance === 'standard');

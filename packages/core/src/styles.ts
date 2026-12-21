@@ -13,15 +13,13 @@ export interface GradeSpec {
   saturation: number;
 }
 
-/** Contrato de un estilo visual: reglas editoriales + tokens visuales por defecto. */
+/**
+ * Contrato de un estilo visual: tokens visuales por defecto. El ritmo (duración de clips) no es
+ * una cuota del estilo: lo decide la IA y solo lo acotan las barandillas de `timeline.ts`.
+ */
 export interface StyleSpec {
   id: StyleId;
   label: string;
-  /** Duración permitida por clip (segundos). */
-  clipDuration: { min: number; max: number };
-  hookMaxSec: number;
-  /** Tope para estancias secundarias (importance=standard), o null sin tope extra. */
-  secondaryMaxSec: number | null;
   defaultTransition: Transition;
   endTransition: Transition;
   transitionFrames: number;
@@ -40,9 +38,6 @@ export const STYLES: Readonly<Record<StyleId, StyleSpec>> = {
   editorial_luxury: {
     id: 'editorial_luxury',
     label: 'Editorial luxury',
-    clipDuration: { min: 2.5, max: 4.0 },
-    hookMaxSec: 3.0,
-    secondaryMaxSec: null,
     defaultTransition: 'fade',
     endTransition: 'fade',
     transitionFrames: 12,
@@ -59,9 +54,6 @@ export const STYLES: Readonly<Record<StyleId, StyleSpec>> = {
   urban_dynamic: {
     id: 'urban_dynamic',
     label: 'Urban dynamic',
-    clipDuration: { min: 1.5, max: 2.8 },
-    hookMaxSec: 3.0,
-    secondaryMaxSec: 2.5,
     defaultTransition: 'slide',
     endTransition: 'cut',
     transitionFrames: 8,
@@ -78,9 +70,6 @@ export const STYLES: Readonly<Record<StyleId, StyleSpec>> = {
   warm_minimal: {
     id: 'warm_minimal',
     label: 'Warm minimal',
-    clipDuration: { min: 2.0, max: 3.5 },
-    hookMaxSec: 3.0,
-    secondaryMaxSec: 2.5,
     defaultTransition: 'fade',
     endTransition: 'fade',
     transitionFrames: 9,
@@ -97,9 +86,6 @@ export const STYLES: Readonly<Record<StyleId, StyleSpec>> = {
   bold_showcase: {
     id: 'bold_showcase',
     label: 'Bold showcase',
-    clipDuration: { min: 1.5, max: 2.8 },
-    hookMaxSec: 3.0,
-    secondaryMaxSec: null,
     defaultTransition: 'wipe',
     endTransition: 'cut',
     transitionFrames: 8,

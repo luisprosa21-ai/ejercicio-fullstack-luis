@@ -167,7 +167,7 @@ function vclip(
 
 describe('sanitizeVideoClips', () => {
   const style = STYLES.warm_minimal;
-  it('acota duración por estilo, invierte rangos y descarta la cola', () => {
+  it('barandillas anchas: hook ≤ 4 s, clip ≤ 7 s, invierte rangos y descarta la cola', () => {
     const { clips } = sanitizeVideoClips(
       [
         vclip({ startSec: 10, endSec: 2 }),
@@ -177,8 +177,10 @@ describe('sanitizeVideoClips', () => {
       ],
       { durationSec: 60, style, inventory: [] },
     );
-    expect(clips[0]).toMatchObject({ startSec: 2, endSec: 5 });
-    expect(clips[1]!.endSec - clips[1]!.startSec).toBeLessThanOrEqual(2.5);
+    expect(clips[0]).toMatchObject({ startSec: 2, endSec: 6 });
+    // 9 s de cocina: se respeta el barrido hasta el tope técnico de 7 s (sin cuota por estilo).
+    expect(clips[1]).toMatchObject({ startSec: 20, endSec: 27 });
+    expect(clips[2]).toMatchObject({ startSec: 40, endSec: 43 });
     expect(clips.every((c) => c.startSec < 59.25)).toBe(true);
   });
   it('recorta 0,4 s si el plano termina en giro', () => {
@@ -198,13 +200,14 @@ describe('sanitizeVideoClips', () => {
     );
     expect(clips[1]!.endSec).toBe(12.1);
   });
-  it('aplica topes por estancia (1 cocina) y avisa de atractivos hero sin clip', () => {
+  it('aplica topes anchos por estancia (2 cocinas) y avisa de atractivos hero sin clip', () => {
     const { clips, warnings } = sanitizeVideoClips(
       [
         vclip({ startSec: 0, endSec: 3 }),
         vclip({ startSec: 10, endSec: 12, room: 'cocina', roomType: 'kitchen' }),
         vclip({ startSec: 30, endSec: 32, room: 'cocina office', roomType: 'kitchen' }),
         vclip({ startSec: 40, endSec: 42, room: 'baño', roomType: 'bathroom' }),
+        vclip({ startSec: 50, endSec: 52, room: 'cocina isla', roomType: 'kitchen' }),
       ],
       {
         durationSec: 80,
@@ -212,8 +215,9 @@ describe('sanitizeVideoClips', () => {
         inventory: [{ item: 'terraza con vistas', atSec: 60, hero: true }],
       },
     );
-    expect(clips.filter((c) => c.roomType === 'kitchen')).toHaveLength(1);
-    expect(clips).toHaveLength(3);
+    expect(clips.filter((c) => c.roomType === 'kitchen')).toHaveLength(2);
+    expect(clips).toHaveLength(4);
+    expect(warnings).toContain('clip "cocina isla": supera el tope de 2 para kitchen');
     expect(clips.some((c) => c.title === 'terraza con vistas')).toBe(false);
     expect(warnings).toContain('atractivo hero "terraza con vistas" (60s) sin clip en el plan');
   });
@@ -221,7 +225,7 @@ describe('sanitizeVideoClips', () => {
     const { clips, warnings } = sanitizeVideoClips(
       [
         vclip({ startSec: 0, endSec: 3 }),
-        // 1,6 s < clipDuration.min (2,0 s) de warm_minimal: se respeta tal cual.
+        // 1,6 s: por encima del mínimo técnico, se respeta tal cual.
         vclip({ startSec: 10, endSec: 11.6, room: 'cocina', roomType: 'kitchen' }),
         // 1,0 s: por debajo del mínimo técnico, se descarta.
         vclip({ startSec: 20, endSec: 21, room: 'baño', roomType: 'bathroom' }),
@@ -319,7 +323,8 @@ describe('sanitizePhotoClips', () => {
       inventory: [{ item: 'vistas', photoIndex: 3, hero: true }],
     });
     expect(clips.map((c) => c.photoIndex)).toEqual([0, 1, 2]);
-    expect(clips.every((c) => c.durationSec <= 2.8)).toBe(true);
+    // 9 s pedidos: hook al tope de 4 s y el resto al tope técnico de 7 s.
+    expect(clips.map((c) => c.durationSec)).toEqual([4, 7, 7]);
     expect(warnings).toContain('foto hero 3 ("vistas") sin clip en el plan');
   });
   it('Ken Burns: permite 2 iguales seguidos y alterna zoom al tercero sin forzar paneos', () => {

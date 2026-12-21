@@ -5,6 +5,7 @@ import { applyArtDirection } from './art-direction.js';
 import { COPY_LIMITS, cleanLabel, dedupeSubtitle, type CopyContext } from './copy.js';
 import { resolveHookVariant } from './normalize-plan.js';
 import { limitWords, truncate } from './text.js';
+import { HOOK_MAX_SEC } from '../timeline.js';
 import { VIDEO_RULES, roomKey } from './video-clips.js';
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
@@ -184,7 +185,7 @@ export function applyReviewPatches(
   // Guardarraíles del hook tras cualquier cambio: corte, con texto, tope de duración, variante.
   const art = applyArtDirection(clips, style);
   clips = art.clips;
-  const hookMax = Math.min(style.hookMaxSec, style.clipDuration.max);
+  const hookMax = HOOK_MAX_SEC;
   if (clipSec(clips[0]!) > hookMax + 1e-9) {
     clips[0] = withSec(clips[0]!, hookMax);
     applied.push(`revisión: hook recortado a ${hookMax} s`);

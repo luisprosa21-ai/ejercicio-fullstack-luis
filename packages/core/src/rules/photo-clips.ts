@@ -1,6 +1,6 @@
 import type { PlanPhotoClip } from '../schemas/reel-plan.js';
 import type { StyleSpec } from '../styles.js';
-import { MAX_CLIPS, MAX_TOTAL_SEC } from '../timeline.js';
+import { CLIP_MAX_SEC, CLIP_MIN_SEC, HOOK_MAX_SEC, MAX_CLIPS, MAX_TOTAL_SEC } from '../timeline.js';
 import { KEN_BURNS } from '../vocab.js';
 
 export interface InventoryPhoto {
@@ -17,17 +17,16 @@ export interface PhotoClipContext {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function clampDuration(sec: number, index: number, style: StyleSpec): number {
-  const max =
-    index === 0 ? Math.min(style.hookMaxSec, style.clipDuration.max) : style.clipDuration.max;
-  return round2(Math.min(max, Math.max(style.clipDuration.min, sec)));
+function clampDuration(sec: number, index: number): number {
+  const max = index === 0 ? HOOK_MAX_SEC : CLIP_MAX_SEC;
+  return round2(Math.min(max, Math.max(CLIP_MIN_SEC, sec)));
 }
 
 function blankClip(photoIndex: number, i: number, style: StyleSpec): PlanPhotoClip {
   return {
     kind: 'photo',
     photoIndex,
-    durationSec: clampDuration((style.clipDuration.min + style.clipDuration.max) / 2, i, style),
+    durationSec: clampDuration(3, i),
     kenBurns: KEN_BURNS[i % KEN_BURNS.length]!,
     importance: i === 0 ? 'hero' : 'standard',
     room: 'inmueble',
@@ -60,7 +59,7 @@ export function sanitizePhotoClips(
       continue;
     }
     used.add(d.photoIndex);
-    clips.push({ ...d, durationSec: clampDuration(d.durationSec, clips.length, style) });
+    clips.push({ ...d, durationSec: clampDuration(d.durationSec, clips.length) });
   }
 
   // Fotos hero del inventario sin clip: solo se avisa (sin clips sintéticos).

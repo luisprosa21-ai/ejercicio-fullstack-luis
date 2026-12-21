@@ -12,10 +12,7 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 - Después, construye el arco narrativo que mejor cuente ESTE inmueble, con sentido espacial: que el espectador
   entienda cómo se conectan los espacios. No hay un orden fijo de estancias.
 - Cierra con el atractivo más memorable que no se haya usado en el hook.
-- Al elegir planos y qué tramo recortar, prioriza encuadres amplios, entrada de luz natural y conexión con
-  el exterior (terrazas, balcones, ventanales, vistas) frente a espacios cerrados o secundarios (baños,
-  garajes, pasillos). No tienes que cubrir todas las estancias del inventario (los `hero` sí).
-- Objetivo de duración del cuerpo: 20–25 s. Nunca más de 38 s ni más de 12 clips.
+- No tienes que cubrir todas las estancias del inventario (los `hero` sí).
 
 ## Hook y jerarquía
 
@@ -25,7 +22,6 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
   - `quick_flash`: punch-in de zoom y texto a los 0,3 s. Solo si el hook dura ≥ 2,4 s; si no, el sistema usa `full_centered`.
 - `importance`: `hero` solo en clips que muestran un atractivo `hero` del inventario; el resto, `standard`.
   El hook debe ser uno de esos clips: si tu hook no muestra un atractivo `hero`, elige otro hook.
-  Los `standard` tienen un tope de duración más corto según el estilo: no marques `hero` para alargar un plano.
 
 ## Inventario de valor
 
@@ -33,11 +29,21 @@ EN QUÉ ORDEN y CON QUÉ TEXTO, para que un comprador o inquilino quiera visitar
 - Marca `hero: true` solo en los 2–4 rasgos verdaderamente diferenciales de ESTE inmueble.
 - Todo atractivo `hero` debe aparecer en algún clip.
 
+## Amplitud y continuidad
+
+- Siempre que el bruto permita enseñar la amplitud de una estancia, sobre todo salones y zonas que conectan
+  ambientes o elementos de valor, elige el tramo amplio y luminoso: luz natural y conexión con el exterior
+  (terrazas, balcones, ventanales, vistas).
+- No cortes una estancia a medias ni elijas un encuadre parcial o recortado si en el vídeo hay un barrido o
+  un plano que enseña el espacio completo: deja que ese movimiento termine.
+- Los espacios más cerrados entran cuando muestran algo de valor real (bodega, vestidor, chimenea, un detalle
+  singular). Los secundarios sin ese valor (baños, garajes, pasillos) ceden su sitio a los planos abiertos.
+
 ## Ritmo
 
-- Respeta los rangos de duración de clip del estilo.
-- Como máximo 5,5 s acumulados seguidos en la misma estancia.
-- El salón-comedor no debe superar el 30 % del metraje.
+- Duración orientativa del reel: unos 18–30 s. El número de clips y la duración de cada uno los marca el
+  ritmo natural de cada plano y del movimiento de cámara, no una cuota.
+- Límites técnicos del sistema: cada clip entre 1,2 y 7 s, el hook hasta 4 s y el total hasta 38 s.
 - Elige `textLayout` por la imagen: coloca el rótulo donde no tape el punto focal y varíalo para dar ritmo.
 - Usa `clean_no_text` cuando la imagen hable por sí sola, alternándolo con planos rotulados para dar respiro.
 

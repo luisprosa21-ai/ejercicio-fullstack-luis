@@ -38,7 +38,7 @@ leyendo `QueueEvents` de BullMQ, y el estado persistente vive en la tabla `jobs`
 | Etalonaje                | Por estilo, aplicado en el preprocesado FFmpeg                                                                                                                   | v1 ignoraba `style.grade` en Remotion (§7.3)           |
 | `bold_showcase`          | Plantilla propia (`wipe`, rótulo `boxed`, Archivo Black)                                                                                                         | v1 lo mapeaba a `urban_dynamic` (§7.2)                 |
 | Hook                     | `clips[0].textLayout` se respeta siempre; `hookVariant` solo gobierna el _timing_                                                                                | Conflicto layout/variante (§7.4)                       |
-| Anti-monotonía           | 5,5 s en la misma estancia (prompt y código alineados)                                                                                                           | Prompt 4 s vs código 5,5 s (§7.8)                      |
+| Ritmo y duración         | Sin cuotas por estilo: la IA decide clips y duraciones; core solo aplica barandillas anchas (clip 1,2–7 s, hook ≤ 4 s, total ≤ 38 s, rachas ≤ 9 s)               | Prompt 4 s vs código 5,5 s (§7.8)                      |
 | `music_mood`             | Eliminado; solo `musicId`                                                                                                                                        | Campo sin uso (§7.10)                                  |
 | Watermark                | Token del `BrandKit` (`watermark: boolean`)                                                                                                                      | No configurable en v1 (§7.11)                          |
 | Colores                  | 4 roles con validación WCAG (ver §4)                                                                                                                             | Semántica ambigua (§7.7)                               |
@@ -75,7 +75,7 @@ si el modelo no lo admite. No hay `trim`: recortar a ciegas por el final puede a
 `applyReviewPatches()` (core) aplica los parches de forma determinista: `editCopy` pasa `cleanLabel`; `reorder`
 exige una permutación completa sin rachas ni jump cuts, y solo puede cambiar el hook si el actual no es `hero`, el
 nuevo sí lo es y tiene rótulo. Tras cambiar el hook, entra en `cut`, toma su rótulo como `hookTitle`, se ajusta a
-`hookMaxSec` y se vuelve a resolver `hookVariant`. Es fail-open: error, timeout, JSON cortado (`AI_TRUNCATED`) o
+`HOOK_MAX_SEC` y se vuelve a resolver `hookVariant`. Es fail-open: error, timeout, JSON cortado (`AI_TRUNCATED`) o
 fuera de esquema dejan el plan normalizado y un aviso.
 Se versiona como `review_raw` (respuesta) y `reviewed` (plan con parches); `usage` guarda los tokens de cada pasada.
 Variables: `REVIEW_ENABLED`, `GEMINI_REVIEW_MODEL`, `REVIEW_MAX_OUTPUT_TOKENS`, `REVIEW_TIMEOUT_MS`.

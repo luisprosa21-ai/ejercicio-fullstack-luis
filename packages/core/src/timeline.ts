@@ -4,8 +4,16 @@ export const WIDTH = 1080;
 export const HEIGHT = 1920;
 export const END_CARD_FRAMES = 90;
 export const HOOK_ENTER_FRAMES = 11;
+/**
+ * Barandillas técnicas anchas, iguales para todos los estilos. No son criterio editorial:
+ * la pasada 1 decide cuántos clips y cuánto dura cada uno según el ritmo de cada plano;
+ * esto solo evita clips minúsculos o eternos y reels desproporcionados.
+ */
 export const MAX_CLIPS = 12;
 export const MAX_TOTAL_SEC = 38;
+export const CLIP_MIN_SEC = 1.2;
+export const CLIP_MAX_SEC = 7;
+export const HOOK_MAX_SEC = 4;
 
 /** Safe zones Reels/TikTok en 1080×1920 (preservadas de v1). */
 export const SAFE = { top: 250, bottom: 480, left: 80, right: 150 } as const;

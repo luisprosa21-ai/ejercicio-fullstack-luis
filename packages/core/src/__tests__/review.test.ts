@@ -105,20 +105,19 @@ describe('applyReviewPatches', () => {
     expect(out.applied).toEqual([]);
   });
 
-  it('reorder al hook (actual no hero → nuevo hero): corte, hookTitle, tope de 3 s y título del antiguo hook', () => {
-    const out = applyReviewPatches(
-      weakHookPlan(),
-      review([{ op: 'reorder', order: [3, 0, 1, 2, 4] }]),
-    );
+  it('reorder al hook (actual no hero → nuevo hero): corte, hookTitle, tope de 4 s y título del antiguo hook', () => {
+    const plan = weakHookPlan();
+    plan.clips[3] = { ...(plan.clips[3] as PlanVideoClip), endSec: 35 };
+    const out = applyReviewPatches(plan, review([{ op: 'reorder', order: [3, 0, 1, 2, 4] }]));
     const [hook, oldHook] = out.plan.clips;
     expect(hook!.room).toBe('piscina');
     expect(hook!.transitionIn).toBe('cut');
-    expect(hook).toMatchObject({ startSec: 30, endSec: 33 });
+    expect(hook).toMatchObject({ startSec: 30, endSec: 34 });
     expect(out.plan.hookTitle).toBe('Piscina privada soleada');
     expect(oldHook!.room).toBe('patio');
     expect(oldHook!.title).toBe('Patio al sol');
     expect(out.applied).toContain('revisión: nuevo orden 3,0,1,2,4');
-    expect(out.applied.some((a) => a.includes('hook recortado a 3 s'))).toBe(true);
+    expect(out.applied.some((a) => a.includes('hook recortado a 4 s'))).toBe(true);
   });
 
   it('reorder que intenta sustituir un hook que ya es hero se descarta entero', () => {

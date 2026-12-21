@@ -1,7 +1,7 @@
 ## Estilo `bold_showcase`
 
 - Estética de alto contraste y energía directa: ritmo contundente, mensajes de impacto.
-- Clips de 1,5 a 2,8 s; hook de hasta 3,0 s.
+- Ritmo contundente: cortes secos en el momento de máximo impacto de cada plano.
 - Transiciones: prioriza `cut`; usa `wipe` o `fade` con moderación para marcar un cambio de acto o ambiente.
 - Animación de texto por defecto `staggered`. Tono de impacto, apoyado en datos visibles o verificados.
   Se mostrará en mayúsculas sobre caja de color.

@@ -1,7 +1,7 @@
 ## Estilo `urban_dynamic`
 
 - Estética ágil y vibrante: ritmo rápido, color vivo, energía de redes sociales.
-- Clips de 1,5 a 2,8 s; estancias secundarias de hasta 2,5 s; hook de hasta 3,0 s.
+- Ritmo ágil: corta en cuanto el plano ha contado lo suyo, sin partir un barrido que enseña el espacio.
 - Transiciones: prioriza `cut`; usa `slide` con moderación para marcar un cambio de acto o ambiente.
 - Animación de texto por defecto `slide_up`. Tono directo y corto; se mostrará en mayúsculas.
 - Rótulos compactos y dinámicos, colocados según la composición de cada plano.
