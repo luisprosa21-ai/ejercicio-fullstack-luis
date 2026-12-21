@@ -1,0 +1,6 @@
+pnpm-lock.yaml
+docs/v1-audit.md
+SESION.md
+assets/
+packages/db/drizzle/
+prompts/**/*.md

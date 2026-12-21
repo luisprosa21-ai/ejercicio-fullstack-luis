@@ -1,0 +1,16 @@
+{
+  "name": "@reels/prompts",
+  "version": "2.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./builder.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "fingerprint": "node --experimental-strip-types fingerprint.ts"
+  },
+  "dependencies": {
+    "@reels/core": "workspace:*"
+  }
+}

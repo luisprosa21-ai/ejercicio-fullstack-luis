@@ -1,0 +1,12 @@
+# Finales de línea LF en el repo y en el checkout (Windows incluido):
+# las capas de prompts tienen huella SHA-256 y los scripts deben ser idénticos en todas las plataformas.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.mp4 binary
+*.mov binary
+*.mp3 binary
+*.wav binary
+*.ttf binary
+*.rdb binary

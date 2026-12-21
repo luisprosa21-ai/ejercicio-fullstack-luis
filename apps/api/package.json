@@ -1,0 +1,19 @@
+{
+  "name": "@reels/api",
+  "version": "2.0.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "tsx --env-file-if-exists=../../.env src/main.ts"
+  },
+  "dependencies": {
+    "@fastify/multipart": "^9.4.0",
+    "@reels/core": "workspace:*",
+    "@reels/db": "workspace:*",
+    "bullmq": "^5.81.6",
+    "fastify": "^5.12.10",
+    "zod": "^4.6.7"
+  }
+}
